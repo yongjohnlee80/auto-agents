@@ -26,8 +26,8 @@ run_suite() {
   (cd "$1" && for spec in tests/crew_fallback_spec.lua tests/fallback_spec.lua tests/crew_sessions_spec.lua; do
     output="$(timeout 180 nvim --headless -u NONE -l "$spec" 2>&1)"; rc=$?
     printf '%s\n' "$output"
-    if ! printf '%s\n' "$output" | grep -qE '^[0-9]+ passed, [0-9]+ failed$' ||
-      { [ "$rc" -ne 0 ] && ! printf '%s\n' "$output" | grep -q '^  FAIL'; }; then
+    if ! grep -qE '^[0-9]+ passed, [0-9]+ failed$' <<< "$output" ||
+      { [ "$rc" -ne 0 ] && ! grep -q '^  FAIL' <<< "$output"; }; then
       echo "MUTATION_ABORT $spec exit=$rc"
       echo "0 passed, 1 failed"
     fi
@@ -110,8 +110,8 @@ PY
   out="$(run_suite "$dir")"
   printf '%s\n' "$out" > "$LOG_DIR/m$i.log"
   summary="$(printf '%s\n' "$out" | grep -oE '[0-9]+ passed, [0-9]+ failed' | tail -1)"
-  if printf '%s\n' "$out" | grep -q '^MUTATION_ABORT' ||
-    { [ "${summary##*, }" != "0 failed" ] && ! printf '%s\n' "$out" | grep -q '^  FAIL'; }; then
+  if grep -q '^MUTATION_ABORT' <<< "$out" ||
+    { [ "${summary##*, }" != "0 failed" ] && ! grep -q '^  FAIL' <<< "$out"; }; then
     echo "INVALID      $name (no completed behavioral proof)"
     broken=$((broken + 1))
   elif [ -n "$summary" ] && [ "${summary##*, }" = "0 failed" ]; then
