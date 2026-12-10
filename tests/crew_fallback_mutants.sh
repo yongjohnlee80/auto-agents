@@ -18,17 +18,26 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 : "${AUTO_CORE_ROOT:?set AUTO_CORE_ROOT to an auto-core checkout}"
 export AUTO_CORE_ROOT
+LOG_DIR="${MUTANT_LOG_DIR:-$WORK/logs}"
+mkdir -p "$LOG_DIR"
 
 # the three specs; the summary is the worst of them (a mutant is killed by any)
 run_suite() {
   (cd "$1" && for spec in tests/crew_fallback_spec.lua tests/fallback_spec.lua tests/crew_sessions_spec.lua; do
-    timeout 180 nvim --headless -u NONE -l "$spec" 2>&1 || echo "0 passed, 1 failed (exit $?)"
+    output="$(timeout 180 nvim --headless -u NONE -l "$spec" 2>&1)"; rc=$?
+    printf '%s\n' "$output"
+    if ! printf '%s\n' "$output" | grep -qE '^[0-9]+ passed, [0-9]+ failed$' ||
+      { [ "$rc" -ne 0 ] && ! printf '%s\n' "$output" | grep -q '^  FAIL'; }; then
+      echo "MUTATION_ABORT $spec exit=$rc"
+      echo "0 passed, 1 failed"
+    fi
   done) | awk '/[0-9]+ passed, [0-9]+ failed/ { split($0, a, ", "); n = a[2] + 0; if (n > worst) worst = n; seen = 1; next } { print }
     END { if (seen) printf "%d passed, %d failed\n", 0, worst }'
 }
 
 cp -r "$SRC" "$WORK/base"
 out="$(run_suite "$WORK/base")"
+printf '%s\n' "$out" > "$LOG_DIR/baseline.log"
 summary="$(printf '%s\n' "$out" | grep -oE '[0-9]+ passed, [0-9]+ failed' | tail -1)"
 if [ -z "$summary" ] || [ "${summary##*, }" != "0 failed" ]; then
   echo "BASELINE NOT GREEN: ${summary:-no summary}"; printf '%s\n' "$out" | grep FAIL; exit 1
@@ -68,7 +77,7 @@ mutants=(
   "$C|the session's prompts not kept|        codename = r.codename, prompts = r.prompts == true }|        codename = r.codename }"
   "$F|the Enter not read again: a prompt opened since the paste answered|    if same and M.prompt_state(codename) == \"clear\" and aa.send_keypress(slot, \"<CR>\") then|    if aa.send_keypress(slot, \"<CR>\") then"
   "$F|the session not compared at the Enter|    local same = aa.slot_for_name(codename) == slot and (now and now.id) == session|    local same = aa.slot_for_name(codename) == slot"
-  "$F|the terminal not compared at the Enter|      and (not term or (aa.state.slot_terminals[slot] == term and term:is_alive()))|      and true"
+   "$F|the terminal not compared at the Enter|      and aa.state.slot_terminals[slot] == term and term:is_alive()|      and true"
   "$F|a kept key's outcome dropped: every key read as sent|    local k, state = parse(line)\n    seen[k] = state|    local k = parse(line)\n    seen[k] = \"sent\""
   "$F|a guarded line written as sent before its Enter|  mine[#mine + 1] = line_of(key, guard and M.NOT_SENT or \"sent\")|  mine[#mine + 1] = line_of(key, \"sent\")"
   "$F|a sent line kept as not sent|        if (parse(l)) == key then _mine[i] = key end -- sent now|        local _ = l"
@@ -99,8 +108,13 @@ PY
     echo "NOT APPLIED  $name"; broken=$((broken + 1)); continue
   fi
   out="$(run_suite "$dir")"
+  printf '%s\n' "$out" > "$LOG_DIR/m$i.log"
   summary="$(printf '%s\n' "$out" | grep -oE '[0-9]+ passed, [0-9]+ failed' | tail -1)"
-  if [ -n "$summary" ] && [ "${summary##*, }" = "0 failed" ]; then
+  if printf '%s\n' "$out" | grep -q '^MUTATION_ABORT' ||
+    { [ "${summary##*, }" != "0 failed" ] && ! printf '%s\n' "$out" | grep -q '^  FAIL'; }; then
+    echo "INVALID      $name (no completed behavioral proof)"
+    broken=$((broken + 1))
+  elif [ -n "$summary" ] && [ "${summary##*, }" = "0 failed" ]; then
     echo "SURVIVED     $name"; survived=$((survived + 1))
   else
     echo "KILLED       $name  (${summary:-aborted})"
