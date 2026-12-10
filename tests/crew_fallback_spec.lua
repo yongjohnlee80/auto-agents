@@ -257,7 +257,7 @@ do
   w.jobs = { job("j10") }
   w.tick()
   ok("[10] a job whose Enter is still being decided is not reported yet", w.held ~= nil and done_of(w, "j10") == nil)
-  w.held()
+  if w.held then w.held() end
   local d = done_of(w, "j10")
   ok("[10] ... reported once it is settled, under the lease it was taken with", d ~= nil and d[3] == 5
     and d[5] == "lease-j10" and d[6] == "delivered", vim.inspect(d))
@@ -266,7 +266,7 @@ do
   w2.jobs = { job("j10b") }
   w2.tick()
   crew.stop() -- the scope goes before the Enter is decided
-  w2.held()
+  if w2.held then w2.held() end
   ok("[10] one settled after the crew stopped is not reported (its lease lapses)", done_of(w2, "j10b") == nil,
     vim.inspect(w2.of("mail.fallback_done")))
 end

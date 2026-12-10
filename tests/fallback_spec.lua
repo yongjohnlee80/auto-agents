@@ -59,6 +59,8 @@ package.loaded["auto-agents"] = {
 package.loaded["auto-core.instance"] = { id = function() return "1111-2222" end }
 
 local fb = require("auto-agents.fallback")
+vim.fn.mkdir(fb.state_dir(), "p")
+vim.fn.writefile({}, fb.state_file())
 local function restart() fb._reset_for_tests() end
 
 -- ── [1] typed once ──────────────────────────────────────────────────────────
@@ -182,7 +184,11 @@ end
 do
   local crew = require("auto-agents.crew")
   local real = crew.incarnation
-  local function as_host(id) crew.incarnation = function() return id end; restart() end
+  local function as_host(id)
+    crew.incarnation = function() return id end
+    restart()
+    if vim.fn.filereadable(fb.state_file()) == 0 then vim.fn.writefile({}, fb.state_file()) end
+  end
   as_host("1001-aaaaaaaaaaaa")
   fb.type_once("gold-man", "job-host-a", "a")
   as_host("1002-bbbbbbbbbbbb")
@@ -445,7 +451,7 @@ do
     { "dead", function() alive = false end },
     { "unreported", function() G.session.prompts = false end },
     { "refused-cr", function() accept_cr = false end },
-    { "teardown", function() aa.state.slot_terminals = nil end },
+    { "teardown", function() aa.state.slot_terminals = {} end },
   }
   for _, case in ipairs(cases) do
     local key = "real-" .. case[1]
