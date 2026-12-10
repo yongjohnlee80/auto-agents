@@ -213,6 +213,9 @@ function M.type_once(codename, key, text, opts)
   if not slot then return finish(false, ("no slot runs %s"):format(tostring(codename))) end
   local guard = opts and opts.guard
   local state = guard and M.prompt_state(codename) or "clear"
+  local term = aa.state and aa.state.slot_terminals and aa.state.slot_terminals[slot]
+  local s = guard and require("auto-agents.crew").session_of(codename)
+  local session = s and s.id
   -- NOTE: an open prompt takes any key as its answer, a paste's too: nothing is typed, nor its key
   -- kept, so the job's lease lapses and its next offer types it once the prompt has closed.
   if state == "waits" then return finish(false, ("%s waits on the user's answer to a prompt"):format(codename), "waits") end
@@ -230,13 +233,11 @@ function M.type_once(codename, key, text, opts)
   end
   if not guard then return finish(true, nil, "sent") end
   if state == "unreported" then return finish(true, nil, M.NOT_SENT) end -- an Enter could approve a prompt unseen
-  local term = aa.state and aa.state.slot_terminals and aa.state.slot_terminals[slot]
-  local s = require("auto-agents.crew").session_of(codename)
-  local session = s and s.id
   M._after(M.SUBMIT_DELAY_MS, function()
     local now = require("auto-agents.crew").session_of(codename)
     local same = aa.slot_for_name(codename) == slot and (now and now.id) == session
-      and (not term or (aa.state.slot_terminals[slot] == term and term:is_alive()))
+      and term and aa.state and aa.state.slot_terminals
+      and aa.state.slot_terminals[slot] == term and term:is_alive()
     -- NOTE: the state is read again at the Enter: a prompt opened since the paste would take it.
     if same and M.prompt_state(codename) == "clear" and aa.send_keypress(slot, "<CR>") then
       for i, l in ipairs(_mine) do

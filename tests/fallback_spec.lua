@@ -208,6 +208,8 @@ end
 -- the guard's world: gold-man's crew session, whether the inbox has it on a prompt, the deferred
 -- Enters (run by hand), the keys pressed, and what each guarded delivery's done heard
 local G = { session = nil, waits = nil, later = {}, presses = {}, heard = {} }
+local original_term = { is_alive = function() return true end }
+package.loaded["auto-agents"].state = { slot_terminals = { [2] = original_term } }
 do
   local crew = require("auto-agents.crew")
   local inbox = require("auto-agents.crew_inbox")
@@ -340,7 +342,7 @@ do
   run_later()
   ok("[12] the same terminal, the same session, still clear: one Enter", #G.presses == p + 1
     and g.heard() and g.heard()[3] == "sent", vim.inspect(g.heard()))
-  aa.state = nil
+  aa.state.slot_terminals[2] = original_term
 end
 
 -- ── [13] a key keeps what came of it: a lost report never upgrades ──────────
@@ -398,6 +400,82 @@ do
   x.open.attention["s-x"] = nil
   ok("[11] no attention doesn't", x:waits_on_user("s-x") == false)
   ok("[11] no inbox set up: nothing says", inbox.waits_on_user("s-x") == nil)
+end
+
+-- ── [14] the real terminal writer, with only the terminal bytes captured ────
+
+do
+  local fake = package.loaded["auto-agents"]
+  package.loaded["auto-agents"] = nil
+  local aa = require("auto-agents")
+  local crew, inbox = require("auto-agents.crew"), require("auto-agents.crew_inbox")
+  crew.session_of = function() return G.session end
+  inbox.waits_on_user = function() return G.waits end
+  fb._after = function(ms, fn) G.later[#G.later + 1] = { ms = ms, fn = fn } end
+  local deferred, real_defer = {}, vim.defer_fn
+  vim.defer_fn = function(fn) deferred[#deferred + 1] = fn end
+  local bytes, alive, accept_cr = {}, true, true
+  local term = {
+    is_alive = function() return alive end,
+    send = function(_, text)
+      if text == "\r" and not accept_cr then return false end
+      bytes[#bytes + 1] = text
+      return true
+    end,
+  }
+  aa.state.config = { agents = { bootstrap = { { name = "gold-man", slot = 2, kind = "codex" } } } }
+  local entry = aa.state.config.agents.bootstrap[1]
+  local function paste(key)
+    G.session, G.waits = { id = "real-session", prompts = true }, false
+    aa.state.slot_terminals = { [2] = term }
+    entry.slot, alive, accept_cr = 2, true, true
+    bytes, deferred = {}, {}
+    local g = guarded(key, "Mail from user.")
+    ok("[14] " .. key .. ": real send_slot pastes only, no deferred unguarded Enter",
+      vim.deep_equal(bytes, { "\27[200~Mail from user.\27[201~" }) and #deferred == 0 and not g.heard(),
+      vim.inspect({ bytes, deferred, g.heard() }))
+    return g
+  end
+  local cases = {
+    { "prompt", function() G.waits = true end },
+    { "session", function() G.session = { id = "replacement", prompts = true } end },
+    { "slot", function() entry.slot = 3; aa.state.slot_terminals[3] = term end },
+    { "terminal", function() aa.state.slot_terminals[2] = {
+      is_alive = function() return true end, send = term.send } end },
+    { "dead", function() alive = false end },
+    { "unreported", function() G.session.prompts = false end },
+    { "refused-cr", function() accept_cr = false end },
+    { "teardown", function() aa.state.slot_terminals = nil end },
+  }
+  for _, case in ipairs(cases) do
+    local key = "real-" .. case[1]
+    local g = paste(key)
+    case[2]()
+    run_later()
+    -- Flush anything send_slot might have scheduled, too: a hidden Enter is unsafe.
+    for _, fn in ipairs(deferred) do fn() end
+    ok("[14] " .. case[1] .. ": no CR and completion is typed_not_sent",
+      #bytes == 1 and g.heard() and g.heard()[3] == fb.NOT_SENT, vim.inspect({ bytes, g.heard() }))
+    restart()
+    g = guarded(key, "Mail from user.")
+    ok("[14] " .. case[1] .. ": reload never re-pastes or upgrades the outcome",
+      #bytes == 1 and g.heard() and g.heard()[3] == fb.NOT_SENT, vim.inspect(g.heard()))
+  end
+  local g = paste("real-clear")
+  run_later()
+  ok("[14] clear: real send_keypress emits one bare CR before completion",
+    vim.deep_equal(bytes, { "\27[200~Mail from user.\27[201~", "\r" })
+      and g.heard() and g.heard()[3] == "sent", vim.inspect({ bytes, g.heard() }))
+  restart()
+  g = guarded("real-clear", "Mail from user.")
+  ok("[14] clear: sent-key replay emits nothing", #bytes == 2 and g.heard() and g.heard()[3] == "sent")
+  G.waits = true
+  local r, _, how = fb.type_once("gold-man", "real-already-waiting", "x", { guard = true })
+  ok("[14] already waiting: real writer receives no bytes and no key",
+    r == false and how == "waits" and #bytes == 2 and not line_of_key("real-already-waiting"))
+  vim.defer_fn = real_defer
+  crew.session_of, inbox.waits_on_user, fb._after = G.real.session_of, G.real.waits_on_user, G.real.after
+  package.loaded["auto-agents"] = fake
 end
 
 vim.fn.delete(sb, "rf")
