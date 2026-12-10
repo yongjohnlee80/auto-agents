@@ -382,6 +382,24 @@ do
   g = guarded("job-crash", "x")
   ok("[13] a restart between the paste and its Enter: typed_not_sent, nothing typed again", #sends == n + 1
     and g.heard() and g.heard()[3] == fb.NOT_SENT, vim.inspect(g.heard()))
+  local crew = require("auto-agents.crew")
+  local incarnation = crew.incarnation
+  crew.incarnation = function() return "other-host-outcomes" end
+  restart()
+  n = #sends
+  local p = #G.presses
+  g = guarded("job-unreported", "x")
+  ok("[13] another host recovers the paste-only outcome without typing or CR", #sends == n and #G.presses == p
+    and g.heard() and g.heard()[3] == fb.NOT_SENT, vim.inspect(g.heard()))
+  restart()
+  g = guarded("job-unreported", "x")
+  ok("[13] another host after reload still reports typed_not_sent", #sends == n and #G.presses == p
+    and g.heard() and g.heard()[3] == fb.NOT_SENT, vim.inspect(g.heard()))
+  g = guarded("job-prompt", "x")
+  ok("[13] another host preserves the sent-key control", #sends == n and #G.presses == p
+    and g.heard() and g.heard()[3] == "sent", vim.inspect(g.heard()))
+  crew.incarnation = incarnation
+  restart()
 end
 
 -- ── [11] prompt_state reads the crew's session and the inbox's attention ────
