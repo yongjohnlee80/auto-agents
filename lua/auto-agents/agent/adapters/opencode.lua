@@ -10,6 +10,11 @@
 ---`opencode/gpt-5.1-codex`). When `spec.model` is set, the adapter
 ---appends `--model <id>` (also accepts `-m`).
 ---
+---A spawn adds `--standalone` to this command, or to the roster's own
+---`cmd`, when the OpenCode it runs takes the flag (OpenCode 2), so the
+---agent has a server of its own and never OpenCode's shared background
+---one (auto-agents.opencode_service).
+---
 ---OpenCode auto-loads `AGENTS.md` from cwd, so kb/instruct.lua's
 ---existing AGENTS.md write is picked up without extra adapter wiring.
 ---
