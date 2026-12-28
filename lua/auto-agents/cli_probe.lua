@@ -1,19 +1,20 @@
----auto-agents.cli_probe: whether an agent's CLI, as its start will run it, takes a flag.
+---auto-agents.cli_probe: what an agent's CLI, as its start will run it, says it takes.
 ---
 ---Some CLIs keep one shared background server for the user, started by whichever agent came first
 ---and kept with that one's environment (Codex's daemon, OpenCode's service). Each has a flag that
 ---keeps an agent off it, and the builds before the shared server lack the flag. Their safeguards
 ---(auto-agents.codex_daemon, auto-agents.opencode_service) ask here which build a start will run.
 ---
----The probe has three answers: takes the flag, lacks it, or unknown (not found, failing, or past its
----time), with why. An answer is kept by the binary, its time, its `--version` line and the flag,
+---The probe reads the CLI's `--help`, or says why it can't (not found, failing, or past its time).
+---A help is kept by the binary, its time, the words it is started with and its `--version` line,
 ---read as the start will run it (the agent's env and folder), since a shim (mise's) picks the CLI by
----both; a failure is never kept.
+---both; a failure is never kept. Asked about a flag, it has three answers: takes it, lacks it, or
+---unknown, with why.
 ---@module 'auto-agents.cli_probe'
 
 local M = {}
 
----@type table<string, boolean>
+---@type table<string, string>
 local _known = {}
 
 ---find is program as a shell in cwd with PATH path finds it: a path is taken as it is (relative to
@@ -37,17 +38,49 @@ local function find(program, path, cwd)
   return nil
 end
 
----run is bin's output for arg, within ms, or nil and why.
-local function run(bin, arg, env, cwd, ms)
+---run is the output of argv with arg after it, within ms, or nil and why.
+local function run(argv, arg, env, cwd, ms)
+  local cmd = vim.list_slice(argv)
+  cmd[#cmd + 1] = arg
+  local said = table.concat(cmd, " ")
   local ok, res = pcall(function()
-    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true, timeout = ms }):wait()
+    return vim.system(cmd, { cwd = cwd, env = env, text = true, timeout = ms }):wait()
   end)
-  if not ok then return nil, ("%s %s: %s"):format(bin, arg, tostring(res)) end
+  if not ok then return nil, ("%s: %s"):format(said, tostring(res)) end
   if res.code ~= 0 or res.signal ~= 0 then
-    return nil, ("%s %s: exit %s%s"):format(bin, arg, tostring(res.code),
+    return nil, ("%s: exit %s%s"):format(said, tostring(res.code),
       res.signal ~= 0 and (", signal " .. tostring(res.signal)) or "")
   end
   return res.stdout or ""
+end
+
+---help is what launch prints for `--help`, started in cwd with env (the agent's, over Neovim's), or
+---nil and why when it can't be read. launch is the words that start the CLI: its program alone
+---({ "codex" }), or a launcher through the CLI it runs ({ "env", "FOO=bar", "opencode" }), so the
+---help read is the one of the CLI the start runs. Each run is given ms (a mise shim runs mise
+---first).
+---@param launch string[]
+---@param env table|nil
+---@param cwd string
+---@param ms integer
+---@return string|nil, string|nil
+function M.help(launch, env, cwd, ms)
+  local path = (env and env.PATH) or vim.env.PATH or ""
+  local bin = find(launch[1], path, cwd)
+  if not bin then return nil, ("no %s on PATH"):format(launch[1]) end
+  local argv = { bin }
+  vim.list_extend(argv, launch, 2)
+  local st = vim.uv.fs_stat(bin)
+  local version = run(argv, "--version", env, cwd, ms)
+  local key
+  if version and vim.trim(version) ~= "" and st then
+    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\0", 2) }, "\0")
+    if _known[key] ~= nil then return _known[key] end
+  end
+  local help, why = run(argv, "--help", env, cwd, ms)
+  if not help then return nil, why end
+  if key then _known[key] = help end
+  return help
 end
 
 ---takes_flag is whether program, started in cwd with env (the agent's, over Neovim's), names flag in
@@ -60,21 +93,9 @@ end
 ---@param ms integer
 ---@return boolean|nil, string|nil
 function M.takes_flag(program, flag, env, cwd, ms)
-  local path = (env and env.PATH) or vim.env.PATH or ""
-  local bin = find(program, path, cwd)
-  if not bin then return nil, ("no %s on PATH"):format(program) end
-  local st = vim.uv.fs_stat(bin)
-  local version = run(bin, "--version", env, cwd, ms)
-  local key
-  if version and vim.trim(version) ~= "" and st then
-    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), flag }, "\0")
-    if _known[key] ~= nil then return _known[key] end
-  end
-  local help, why = run(bin, "--help", env, cwd, ms)
+  local help, why = M.help({ program }, env, cwd, ms)
   if not help then return nil, why end
-  local has = help:find(flag, 1, true) ~= nil
-  if key then _known[key] = has end
-  return has
+  return help:find(flag, 1, true) ~= nil
 end
 
 ---Test seam: forget the kept answers.
