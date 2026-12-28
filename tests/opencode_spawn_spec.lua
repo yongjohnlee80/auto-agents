@@ -1,0 +1,303 @@
+-- Headless tests for an opencode slot's real start: focus_slot, through the spawn, to the terminal it
+-- hands the command to. The safeguard that keeps an OpenCode agent off OpenCode's shared background
+-- server (auto-agents.opencode_service) is asked on that path, and its refusal ends the start
+-- with nothing left behind. Run:
+--   nvim --headless -u NONE -l tests/opencode_spawn_spec.lua
+--
+-- The terminal is a fake that records the options it is built with; the crew's daemon is a fake
+-- session that answers a registration; the editor socket's token is a counter. Everything else is
+-- the plugin's own code. Stand-in OpenCodes are shell scripts (tests/opencode_service_spec.lua).
+--   [1] a plain opencode slot reaches the terminal with its command and exactly one --standalone,
+--       last; it keeps its crew session and its editor token
+--   [2] a command behind a launcher (`env FOO=bar opencode`) reaches it with the flag too
+--   [3] a command that says --standalone reaches it with that one, not two
+--   [4] an OpenCode before the flag reaches it as it is
+--   [5] an OpenCode that can't be read: nothing reaches the terminal, the slot has no terminal, the
+--       token minted for this start is forgotten, its crew session ends start_failed, and one
+--       error names the agent, the flag and what to do
+--   [6] once that OpenCode answers, the same slot starts, with the flag
+local script_path = debug.getinfo(1).source:sub(2)
+local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
+local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
+local core_root = vim.env.AUTO_CORE_ROOT or (plugins_root .. "/auto-core.nvim/main")
+if not vim.env.AUTO_CORE_ROOT and vim.fn.isdirectory(core_root) == 0 then
+  core_root = plugins_root .. "/auto-core.nvim"
+end
+local LAZY = vim.fn.expand("~/.local/share/nvim/lazy")
+for _, p in ipairs({ project_root, core_root, LAZY .. "/plenary.nvim" }) do
+  if vim.fn.isdirectory(p) == 1 then vim.opt.runtimepath:prepend(p) end
+end
+vim.o.columns = 200
+vim.o.lines = 60
+vim.o.swapfile = false
+vim.o.hidden = true
+
+-- everything a start writes (an instruction file, the agent's folder, a context file) goes under
+-- one temporary folder: the working folder, and the user's folders
+local work = vim.fn.tempname()
+for _, d in ipairs({ "", "/home", "/state", "/data", "/config", "/cache", "/project" }) do vim.fn.mkdir(work .. d, "p") end
+vim.env.HOME = work .. "/home"
+vim.env.XDG_STATE_HOME = work .. "/state"
+vim.env.XDG_DATA_HOME = work .. "/data"
+vim.env.XDG_CONFIG_HOME = work .. "/config"
+vim.env.XDG_CACHE_HOME = work .. "/cache"
+vim.cmd.cd(work .. "/project")
+
+local pass, fail = 0, 0
+local function ok(name, cond, detail)
+  if cond then
+    pass = pass + 1
+    io.stdout:write("  PASS  " .. name .. "\n")
+  else
+    fail = fail + 1
+    io.stdout:write("  FAIL  " .. name .. (detail and ("\n        " .. tostring(detail)) or "") .. "\n")
+  end
+end
+
+-- ── stand-in OpenCodes ──────────────────────────────────────────────────────
+
+-- lines of two real helps: OpenCode 2.5.1's, which names the flag, and 1.19.6's, before it
+local NEWER = {
+  "USAGE",
+  "  opencode <subcommand> [flags] [<directory>]",
+  "FLAGS",
+  "  --standalone            Run with a private server instead of the background service",
+}
+local OLDER = {
+  "Commands:",
+  "  opencode [project]           start opencode tui                                          [default]",
+}
+local function said(help) return "'" .. table.concat(help, "' '") .. "'" end
+local function plays(help)
+  return "case \"$1\" in --version) echo 'opencode v0.0.0-test';; --help) printf '%s\\n' " .. said(help) .. ";; esac\n"
+end
+local function put(dir, name, body)
+  vim.fn.mkdir(dir, "p")
+  local path = dir .. "/" .. name
+  local f = assert(io.open(path, "w"))
+  f:write("#!/bin/sh\n" .. body)
+  f:close()
+  vim.uv.fs_chmod(path, tonumber("755", 8))
+  return dir
+end
+local bin, broken, older = work .. "/bin", work .. "/broken", work .. "/older"
+put(bin, "opencode", plays(NEWER))
+-- a stand-in for env: NAME=VALUE words exported and the rest run; alone, its own help
+put(bin, "env", "case \"$1\" in --version) echo 'env (GNU coreutils) 9.12'; exit 0;; "
+  .. "--help) echo 'Usage: env [OPTION]... [-] [NAME=VALUE]... [COMMAND [ARG]...]'; exit 0;; esac\n"
+  .. "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; *) break;; esac; done\n"
+  .. "p=\"$1\"; shift; [ -x \"${0%/*}/$p\" ] && exec \"${0%/*}/$p\" \"$@\"; exec \"$p\" \"$@\"\n")
+put(broken, "opencode", "exit 1\n")
+put(older, "opencode", plays(OLDER))
+vim.env.PATH = bin .. ":" .. (vim.env.PATH or "")
+
+-- ── fakes ───────────────────────────────────────────────────────────────────
+
+-- the terminal: records the options each one is built with, and shows a buffer of its own
+local real_terminal = require("auto-agents.terminal")
+local launched = {}
+package.loaded["auto-agents.terminal"] = setmetatable({
+  resolve_provider = function() return "fake" end,
+  new = function(_, opts)
+    launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd })
+    local buf = vim.api.nvim_create_buf(false, true)
+    local alive = true
+    return setmetatable({
+      start = function(_, winid)
+        if winid and vim.api.nvim_win_is_valid(winid) then vim.api.nvim_win_set_buf(winid, buf) end
+        return buf
+      end,
+      is_alive = function() return alive end,
+      get_bufnr = function() return buf end,
+      kill = function() alive = false end,
+    }, { __index = function() return function() end end })
+  end,
+}, { __index = real_terminal })
+
+local notices = {}
+vim.notify = function(msg, level) notices[#notices + 1] = { msg = tostring(msg), level = level } end
+
+local aa = require("auto-agents")
+local setup_ok, setup_err = pcall(aa.setup, {
+  panel = { side = "right", min_width = 50, max_width = 120, editor_floor = 30, percentage = 0.30 },
+  agents = { bootstrap = {} },
+  kb = {},
+  term = { enabled = false },
+})
+ok("setup returns without error", setup_ok, setup_err)
+-- setup takes the roster from the config store (empty under this spec's folders) and drops one given
+-- in its options, so the rows go where a loaded store puts them, as the other specs do. Without
+-- them every slot is an unconfigured shell and no start comes near the safeguard.
+aa.state.config.agents.bootstrap = {
+  { slot = 1, name = "one", kind = "opencode" },
+  { slot = 2, name = "two", kind = "opencode", cmd = { "env", "FOO=bar", "opencode" } },
+  { slot = 3, name = "three", kind = "opencode", cmd = { "opencode", "--model", "provider/model", "--standalone" } },
+  -- a path alone would not reach the terminal: a one-word command named as the kind's own is
+  -- cleared for the adapter's (agent.sanitize_cmd), and `opencode` on PATH would start instead
+  { slot = 4, name = "four", kind = "opencode", cmd = { older .. "/opencode", "--model", "provider/model" } },
+  { slot = 5, name = "five", kind = "opencode", cmd = { broken .. "/opencode", "--model", "provider/model" } },
+}
+ok("the roster names this spec's five slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("five") == 5,
+  vim.inspect(aa.state.config.agents.bootstrap))
+
+-- the crew's daemon: a session that answers, and keeps what it was asked
+local crew = require("auto-agents.crew")
+local calls, subs, timers = {}, {}, {}
+local registered = 0
+local answers = {
+  ["crew.claim"] = function() return { epoch = 5 } end,
+  ["crew.renew"] = function() return {} end,
+  ["crew.exit"] = function() return {} end,
+  ["crew.release"] = function() return {} end,
+  ["crew.register"] = function()
+    registered = registered + 1
+    return { session = "s" .. registered, profile = "p1" }
+  end,
+}
+local client = {
+  can = function() return true end,
+  hello = function() return { store_id = "store-1", protocol = 41 } end,
+  addr = function() return "/run/autodoc.sock" end,
+}
+assert(crew.setup({
+  session = {
+    is_ready = function() return true end,
+    client = function() return client end,
+    call = function(method, params, cb)
+      calls[#calls + 1] = { method = method, params = vim.deepcopy(params) }
+      local a = answers[method]
+      cb(a and a(params) or nil, nil)
+    end,
+    workspace_of = function() return nil end,
+    primary_workspace = function() return nil end,
+    workspace = function() return nil end,
+    workspaces = function(cb) cb({}, nil) end,
+  },
+  events = {
+    register_topics = function() end,
+    publish = function() end,
+    subscribe = function(topic, fn) subs[topic] = fn; return topic end,
+    unsubscribe = function(topic) subs[topic] = nil end,
+  },
+  env = { AUTOVIM_PROJECT = "alpha" }, project_key = "k1", proc = "",
+  notify = function(msg) notices[#notices + 1] = { msg = tostring(msg), level = vim.log.levels.WARN } end,
+  after = function(_, fn) timers[#timers + 1] = fn end,
+  run_step = function() end,
+  log = function() end,
+  type_once = function() return true end,
+  wait = function(_, cond) return cond() end,
+}))
+subs["autodoc.session:connected"]({})
+ok("the crew's scope is held, so a start registers a session", crew.scope() ~= nil)
+-- AutoDoc's own setup and plugin are not this spec's: a start gets none, as with an AutoDoc before them
+crew.agent_setup = function() return nil, "no AutoDoc in this spec", true end
+crew.wake_env = function() return {} end
+local function exits()
+  local out = {}
+  for _, c in ipairs(calls) do if c.method == "crew.exit" then out[#out + 1] = c end end
+  return out
+end
+
+-- the editor socket's token: a counter, and what was forgotten
+local es = require("auto-agents.editor_socket")
+local minted, forgotten = {}, {}
+es.agent_env = function(agent)
+  local token = "token-" .. (#minted + 1)
+  minted[#minted + 1] = { agent = agent, token = token }
+  return { AUTODOC_EDITOR = work .. "/editor.sock", AUTODOC_EDITOR_TOKEN = token, AUTODOC_AGENT = agent }
+end
+es.credential_env = function() return nil end
+es.forget = function(agent, token) forgotten[#forgotten + 1] = { agent = agent, token = token } end
+
+local function flags(cmd)
+  local n = 0
+  for _, a in ipairs(cmd or {}) do if a == "--standalone" then n = n + 1 end end
+  return n
+end
+local function starts_with(cmd, words)
+  for i, w in ipairs(words) do if (cmd or {})[i] ~= w then return false end end
+  return true
+end
+local function seen() return vim.inspect({ launched = launched, notices = notices }) end
+-- focus starts a slot as a keypress does; a start that raises is a failure counted, not an abort
+local function focus(slot)
+  local fine, err = pcall(aa.focus_slot, slot)
+  ok(("slot %d: the start returns without raising"):format(slot), fine, err)
+end
+
+-- [1] a plain opencode slot (focus_slot opens the panel)
+do
+  focus(1)
+  ok("[1] the panel is open", aa.state.panel_winid ~= nil and vim.api.nvim_win_is_valid(aa.state.panel_winid))
+  local cmd = launched[1] and launched[1].cmd
+  ok("[1] a plain opencode slot reaches the terminal", #launched == 1 and starts_with(cmd, { "opencode" }), seen())
+  ok("[1] with exactly one --standalone, last", flags(cmd) == 1 and cmd[#cmd] == "--standalone", vim.inspect(cmd))
+  ok("[1] the slot has its terminal", aa.state.slot_terminals[1] ~= nil and aa.state.slot_terminals[1]:is_alive())
+  ok("[1] it keeps its crew session and its editor token", registered == 1 and #exits() == 0 and #forgotten == 0
+    and #minted == 1 and minted[1].agent == "one", vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten, minted = minted }))
+end
+
+-- [2] a command behind a launcher
+do
+  focus(2)
+  local cmd = launched[2] and launched[2].cmd
+  ok("[2] a command behind a launcher reaches the terminal as it was written",
+    #launched == 2 and starts_with(cmd, { "env", "FOO=bar", "opencode" }), seen())
+  ok("[2] with exactly one --standalone, last", flags(cmd) == 1 and cmd[#cmd] == "--standalone", vim.inspect(cmd))
+end
+
+-- [3] a command that says --standalone
+do
+  focus(3)
+  local cmd = launched[3] and launched[3].cmd
+  ok("[3] a command that says --standalone reaches the terminal with that one, not two",
+    #launched == 3 and starts_with(cmd, { "opencode", "--model", "provider/model", "--standalone" }) and flags(cmd) == 1, seen())
+end
+
+-- [4] an OpenCode before the flag
+do
+  focus(4)
+  local cmd = launched[4] and launched[4].cmd
+  ok("[4] an OpenCode before the flag reaches the terminal as it is",
+    #launched == 4 and starts_with(cmd, { older .. "/opencode", "--model", "provider/model" }) and #cmd == 3 and flags(cmd) == 0, seen())
+  ok("[4] four starts, four sessions, none ended, no token forgotten",
+    registered == 4 and #exits() == 0 and #forgotten == 0, vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten }))
+end
+
+-- [5] an OpenCode that can't be read
+do
+  local before = #notices
+  focus(5)
+  ok("[5] an OpenCode that can't be read: nothing reaches the terminal", #launched == 4, seen())
+  ok("[5] the slot has no terminal", aa.state.slot_terminals[5] == nil)
+  local mine = minted[#minted]
+  ok("[5] a token was minted for this start, and that one is forgotten",
+    #minted == 5 and mine.agent == "five" and #forgotten == 1 and forgotten[1].agent == "five"
+      and forgotten[1].token == mine.token, vim.inspect({ minted = minted, forgotten = forgotten }))
+  local ex = exits()
+  ok("[5] its crew session ends start_failed, once",
+    registered == 5 and #ex == 1 and ex[1].params[5] == "start_failed", vim.inspect({ registered = registered, exits = ex }))
+  local errors = {}
+  for i = before + 1, #notices do
+    if notices[i].level == vim.log.levels.ERROR then errors[#errors + 1] = notices[i].msg end
+  end
+  ok("[5] one error names the agent, the flag and what to do",
+    #errors == 1 and errors[1]:find("five did not start", 1, true) ~= nil and errors[1]:find("--standalone", 1, true) ~= nil
+      and errors[1]:find("put --standalone in its command", 1, true) ~= nil, vim.inspect(errors))
+end
+
+-- [6] once that OpenCode answers, the same slot starts
+do
+  put(broken, "opencode", plays(NEWER))
+  focus(5)
+  local cmd = launched[5] and launched[5].cmd
+  ok("[6] once its OpenCode answers, the same slot starts, with the flag",
+    #launched == 5 and starts_with(cmd, { broken .. "/opencode", "--model", "provider/model" }) and flags(cmd) == 1
+      and cmd[#cmd] == "--standalone", seen())
+  ok("[6] under a new session and token, and nothing more is ended or forgotten",
+    registered == 6 and #exits() == 1 and #forgotten == 1 and #minted == 6, vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten, minted = minted }))
+end
+
+vim.fn.delete(work, "rf")
+io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))
+if fail > 0 then os.exit(1) end

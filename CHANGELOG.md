@@ -12,13 +12,19 @@ All notable changes to `auto-agents.nvim` are documented here.
   now starts with `--standalone` when its OpenCode takes the flag (read from its `--help`, as the
   start will run it), with a crew setup or without; the private server ends with the agent. A
   command that already says `--standalone` or `--server` is left as it is, an OpenCode before the
-  flag starts as before, and when that can't be told the slot does not start and says why. A slot
-  of kind `generic` whose `cmd` runs `opencode` is not covered: give it `--standalone` in its `cmd`,
-  or make it kind `opencode`. Agents already running keep the server they joined until they are
+  flag starts as before, and when that can't be told the slot does not start and says why. The help
+  read is the one of the OpenCode the command runs: through a launcher before the word named
+  `opencode` (`env FOO=bar opencode`), and only a help that reads as OpenCode's counts as an
+  OpenCode before the flag. A command whose help isn't OpenCode's (a launcher of another name that
+  doesn't pass `--help` on) does not start: put `--standalone` in its `cmd`, or start the `cmd`
+  with `opencode` itself. Nor does one that ends its options with `--` when its OpenCode takes the
+  flag: put `--standalone` before the `--`. A slot of kind `generic` whose `cmd` runs `opencode` is
+  not covered: give it `--standalone` in its `cmd`, or make it kind `opencode`. Agents already running keep the server they joined until they are
   started again; `opencode service status` shows a shared server still running, and
   `opencode service stop` ends it once no agent uses it.
-- The probe the Codex safeguard used (`--no-daemon`) is shared by both (`auto-agents.cli_probe`); an
-  answer is kept per flag.
+- The probe the Codex safeguard used (`--no-daemon`) is shared by both (`auto-agents.cli_probe`): a
+  CLI's help is kept by its binary, its version and the words it is started with, and each
+  safeguard reads its own flag from it.
 
 ## [v0.4.2] — 2026-11-07 — an assignment says who it reaches
 
