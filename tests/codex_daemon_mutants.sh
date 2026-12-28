@@ -17,13 +17,15 @@ if [ -z "$summary" ] || [ "${summary##*, }" != "0 failed" ]; then
 fi
 echo "baseline: $summary"
 F=lua/auto-agents/codex_daemon.lua
+P=lua/auto-agents/cli_probe.lua # the probe both safeguards ask (auto-agents.opencode_service too)
 # file|name|old|new — literal strings (\n = newline); must occur exactly once.
 mutants=(
   "$F|unknown taken as a Codex before the flag|  if has == nil then\n    return nil,|  if has == nil then\n    do return {} end\n    return nil,"
-  "$F|a failure kept|  local help, why = run(bin, \"--help\", env, cwd)\n  if not help then return nil, why end|  local help, why = run(bin, \"--help\", env, cwd)\n  if not help then if key then _known[key] = false end return nil, why end"
-  "$F|kept by the binary alone, not its version|    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version) }, \"\\0\")|    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec) }, \"\\0\")"
-  "$F|the agent's env not used|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true, timeout = M.TIMEOUT_MS }):wait()|    return vim.system({ bin, arg }, { cwd = cwd, text = true, timeout = M.TIMEOUT_MS }):wait()"
-  "$F|unbounded|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true, timeout = M.TIMEOUT_MS }):wait()|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true }):wait()"
+  "$P|a failure kept|  local help, why = run(bin, \"--help\", env, cwd, ms)\n  if not help then return nil, why end|  local help, why = run(bin, \"--help\", env, cwd, ms)\n  if not help then if key then _known[key] = false end return nil, why end"
+  "$P|kept by the binary alone, not its version|    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), flag }, \"\\0\")|    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), flag }, \"\\0\")"
+  "$P|the agent's env not used|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true, timeout = ms }):wait()|    return vim.system({ bin, arg }, { cwd = cwd, text = true, timeout = ms }):wait()"
+  "$P|unbounded|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true, timeout = ms }):wait()|    return vim.system({ bin, arg }, { cwd = cwd, env = env, text = true }):wait()"
+  "$F|the probe's time not Codex's own|  return probe.takes_flag(program, M.FLAG, env, cwd, M.TIMEOUT_MS)|  return probe.takes_flag(program, M.FLAG, env, cwd, 5000)"
   "$F|--remote not skipped|    if a == M.FLAG or a == \"--remote\" or vim.startswith(a, \"--remote=\") then return {} end|    if a == M.FLAG then return {} end"
 )
 killed=0; survived=0; broken=0; i=0

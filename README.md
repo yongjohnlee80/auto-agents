@@ -515,7 +515,7 @@ extra env. Override them per-slot via `cmd = { ... }` if you need flags.
 | `antigravity` | `agy`              | Google Antigravity CLI (replaces deprecated `gemini`; v0.2.30+). Config nests at `~/.gemini/antigravity/`. |
 | `junie`   | `junie`                | JetBrains [Junie CLI](https://junie.jetbrains.com/docs/junie-cli.html); install via `npm i -g @jetbrains/junie-cli` |
 | `goose`   | `goose session`        | [goose-docs.ai](https://goose-docs.ai/); env-var-driven (`GOOSE_MODEL`, `GOOSE_PROVIDER`, `GOOSE_PROVIDER__HOST` for ollama). Wizard prompts for `model` / `provider` / `api_base`. |
-| `opencode`| `opencode`             | [opencode.ai](https://opencode.ai/docs); takes `--model <provider>/<id>`. Local LLMs configured in `~/.config/opencode/opencode.json` (no CLI flag for base URL). |
+| `opencode`| `opencode`             | [opencode.ai](https://opencode.ai/docs); takes `--model <provider>/<id>`. Local LLMs configured in `~/.config/opencode/opencode.json` (no CLI flag for base URL). Started with `--standalone` when the CLI takes it (OpenCode 2), so each agent has a server of its own. |
 | `copilot` | `gh copilot`           | GitHub CLI extension                                                             |
 | `generic` | `spec.cmd` or `$SHELL` | Catch-all for shells / homegrown tools                                           |
 

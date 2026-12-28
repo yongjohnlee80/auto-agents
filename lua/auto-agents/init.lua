@@ -1039,25 +1039,22 @@ local function ensure_main_slot_terminal(slot, winid)
       return nil
     end
   end
-  -- a Codex agent with no private server of its own (no crew setup, or one stripped of its server
-  -- because another Neovim holds the scope) is kept off Codex's shared daemon, which runs its
-  -- commands with whichever agent's environment started it (auto-agents.codex_daemon): --no-daemon
-  -- when its Codex takes it, nothing when its command already says --no-daemon or --remote, or the
-  -- spawn refused when that can't be told
-  if M._codex_safeguard(spec, crew_setup, server) then
-    local extra, cwhy = require("auto-agents.codex_daemon").argv(spec.cmd, env, cwd)
-    if not extra then
-      require("auto-agents.crew").finish(crew_session, "start_failed")
-      if editor_token then require("auto-agents.editor_socket").forget(spec.name, editor_token) end
-      vim.notify(("%s did not start: %s"):format(spec.name or "codex", tostring(cwhy)), vim.log.levels.ERROR,
-        { title = "auto-agents" })
-      return nil
-    end
-    if #extra > 0 then
-      spec.cmd = vim.list_slice(spec.cmd)
-      vim.list_extend(spec.cmd, extra)
-    end
+  -- an agent whose CLI keeps one shared background server for the user is kept off it, since that
+  -- server runs its work with whichever agent's environment started it (_off_shared_server): a
+  -- Codex agent with no private server of its own (no crew setup, or one stripped of its server
+  -- because another Neovim holds the scope) gets --no-daemon, an OpenCode agent --standalone, each
+  -- when its CLI takes the flag and its command doesn't already name a server; the spawn is
+  -- refused when that can't be told
+  local kept, kwhy = M._off_shared_server(spec, crew_setup, server, env, cwd)
+  if not kept then
+    require("auto-agents.crew_server").stop(server)
+    require("auto-agents.crew").finish(crew_session, "start_failed")
+    if editor_token then require("auto-agents.editor_socket").forget(spec.name, editor_token) end
+    vim.notify(("%s did not start: %s"):format(spec.name or spec.kind, tostring(kwhy)), vim.log.levels.ERROR,
+      { title = "auto-agents" })
+    return nil
   end
+  spec.cmd = kept
   local term_opts = {
     cmd = spec.cmd,
     cwd = cwd,
@@ -1564,6 +1561,42 @@ function M._codex_safeguard(spec, crew_setup, server)
   local private = server ~= nil and crew_setup ~= nil and #(crew_setup.server or {}) > 0
   return spec.configured ~= false and spec.kind == "codex" and not private and type(spec.cmd) == "table"
     and spec.cmd[1] ~= nil
+end
+
+---_opencode_safeguard reports whether a spawn's OpenCode agent must be kept off OpenCode's shared
+---background server (auto-agents.opencode_service): a configured opencode slot with a command,
+---whatever its crew setup, which gives OpenCode no server of its own.
+---@param spec table
+---@return boolean
+function M._opencode_safeguard(spec)
+  return spec.configured ~= false and spec.kind == "opencode" and type(spec.cmd) == "table" and spec.cmd[1] ~= nil
+end
+
+---_off_shared_server is the command a spawn starts spec's agent with, so it never runs in its CLI's
+---shared background server (Codex's daemon: auto-agents.codex_daemon; OpenCode's service:
+---auto-agents.opencode_service): spec.cmd with the CLI's flag added when a safeguard applies and
+---the CLI takes it, spec.cmd as it is otherwise, and nil and why when a safeguard applies and that
+---can't be told (the spawn is then refused).
+---@param spec table
+---@param crew_setup table|nil its crew setup, if any
+---@param server table|nil the private server started for it, if any
+---@param env table|nil the agent's environment
+---@param cwd string the agent's folder
+---@return string[]|nil cmd, string|nil why
+function M._off_shared_server(spec, crew_setup, server, env, cwd)
+  local guard
+  if M._codex_safeguard(spec, crew_setup, server) then
+    guard = require("auto-agents.codex_daemon")
+  elseif M._opencode_safeguard(spec) then
+    guard = require("auto-agents.opencode_service")
+  end
+  if not guard then return spec.cmd end
+  local extra, why = guard.argv(spec.cmd, env, cwd)
+  if not extra then return nil, why end
+  if #extra == 0 then return spec.cmd end
+  local cmd = vim.list_slice(spec.cmd)
+  vim.list_extend(cmd, extra)
+  return cmd
 end
 
 ---v0.2.39: enumerate every currently-spawned agent slot. Returns

@@ -4,6 +4,22 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+- **OpenCode: every agent runs a server of its own.** From OpenCode 2 a plain `opencode` is a client
+  of one background server for the user (`opencode serve --service`), started by whichever OpenCode
+  came first and kept with that one's environment. An agent's tools, MCP servers and plugins run in
+  that server, so a second OpenCode agent, in this Neovim or another, acted as the first: under its
+  crew session and mail, its editor token, its workspace and its folder grants. An `opencode` slot
+  now starts with `--standalone` when its OpenCode takes the flag (read from its `--help`, as the
+  start will run it), with a crew setup or without; the private server ends with the agent. A
+  command that already says `--standalone` or `--server` is left as it is, an OpenCode before the
+  flag starts as before, and when that can't be told the slot does not start and says why. A slot
+  of kind `generic` whose `cmd` runs `opencode` is not covered: give it `--standalone` in its `cmd`,
+  or make it kind `opencode`. Agents already running keep the server they joined until they are
+  started again; `opencode service status` shows a shared server still running, and
+  `opencode service stop` ends it once no agent uses it.
+- The probe the Codex safeguard used (`--no-daemon`) is shared by both (`auto-agents.cli_probe`); an
+  answer is kept per flag.
+
 ## [v0.4.2] — 2026-11-07 — an assignment says who it reaches
 
 - **An assignment says who it reaches.** Setup gives auto-core a reader for this Neovim's crew
