@@ -22,6 +22,9 @@
 ---  * A command line handed to a shell (`bash -lc opencode`) is never read. A word after the line
 ---    is the shell's and not OpenCode's, so asking `--version` there would start OpenCode itself.
 ---
+---A refusal names what was read by its first and last words alone (cli_probe.shown): the words
+---between are the user's own, an environment value given inline among them.
+---
 ---A help is OpenCode's own only with a line that begins with its command and what it takes:
 ---`opencode <subcommand> [flags]` from 2, `opencode [project]` before it. A help that only mentions
 ---opencode (a wrapper's `Usage: run-opencode`) is another program's. There are three answers: takes
@@ -41,9 +44,10 @@ M.FLAG = "--standalone"
 local WHAT = "which gives an agent a server of its own instead of OpenCode's shared one"
 
 -- the shells that take a command line to run after an option ending in c (`sh -c`, `bash -lc`)
-local SHELLS = { sh = true, bash = true, zsh = true, dash = true, ksh = true, mksh = true, ash = true, fish = true }
--- their options that take the next word
-local VALUED = { ["-o"] = true, ["+o"] = true, ["-O"] = true, ["+O"] = true, ["--rcfile"] = true, ["--init-file"] = true }
+local SHELLS = {
+  sh = true, bash = true, zsh = true, dash = true, ksh = true, mksh = true, ash = true, fish = true,
+  csh = true, tcsh = true, nu = true, elvish = true, xonsh = true, pwsh = true, powershell = true,
+}
 
 ---named is whether a's file name is opencode.
 ---@param a string
@@ -59,20 +63,26 @@ local function own(a)
 end
 
 ---line is the command line cmd hands a shell to run, or nil when cmd's own words are the command:
----a shell before any word named opencode, its options, one of them ending in c (or --command), and
----the word after that one.
+---a shell before any word named opencode, and after it, wherever it stands, an option ending in c
+---(or --command, -Command), then the line, past a -- before it. No shell's other options are
+---read, so none can hide the line: a shell given a script file and a -c of that script's own is
+---taken for one too, and refused or started by what that word says. A word named opencode ends
+---the search: the words after it are OpenCode's (`--continue, -c`).
 ---@param cmd string[]
 ---@return string|nil
 local function line(cmd)
   for i, a in ipairs(cmd) do
     if named(a) then return nil end
-    if SHELLS[vim.fs.basename(a)] then
-      local j = i + 1
-      while cmd[j] and cmd[j]:find("^[-+]") do
+    if SHELLS[vim.fs.basename(a)] and not a:find("=", 1, true) then -- SHELL=/bin/bash names none
+      for j = i + 1, #cmd do
         local o = cmd[j]
+        if named(o) then break end -- from here on the words are OpenCode's (its own -c among them)
         if vim.startswith(o, "--command=") then return o:sub(#"--command=" + 1) end
-        if o == "--command" or o:find("^%-%a*c$") then return cmd[j + 1] or "" end
-        j = j + (VALUED[o] and 2 or 1)
+        if o == "--command" or o:lower() == "-command" or o:find("^%-%a*c$") then
+          local k = j + 1
+          if cmd[k] == "--" then k = k + 1 end
+          return cmd[k] or ""
+        end
       end
     end
   end
@@ -184,7 +194,7 @@ function M.argv(cmd, env, cwd)
     -- another program's help: this word was that program's own argument, and the next one is read
   end
   return nil, ("can't tell whether its command runs an OpenCode that takes %s, %s (`%s --help` doesn't read as OpenCode's): put %s in its command, or start the command with opencode itself")
-    :format(M.FLAG, WHAT, table.concat(words, " "), M.FLAG)
+    :format(M.FLAG, WHAT, probe.shown(words), M.FLAG)
 end
 
 ---Test seam: forget the kept answers.

@@ -27,13 +27,16 @@
 --       OpenCode that takes the flag, started as it is with one before it; a launcher's own -- is
 --       not OpenCode's
 --  [11] a command line handed to a shell (`bash -lc opencode`) is never read, so nothing is run: it
---       says the flag inside the line, or is refused; a word after the line is the shell's
+--       says the flag inside the line, or is refused; a word after the line is the shell's; no
+--       option of the shell's hides the line, and OpenCode's own -c is no shell's
 --  [12] a help is OpenCode's own only by its command's line: a wrapper's help that mentions
 --       opencode is refused, never taken for an OpenCode before the flag; the flag counts as a line
 --       of its own, not in a sentence
 --  [13] which word is the OpenCode: a folder named opencode is an argument; a launcher's own
 --       argument named opencode is passed over for the next word; with no such word the command's
 --       flag counts wherever it stands; after opencode itself every word is its own
+--  [14] a refusal names what was read by its first and last words: an environment value given
+--       inline and an option's value are never in the message
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -335,6 +338,7 @@ do
   local ran = "echo \"$0 $*\" >> '" .. mark .. "'\n"
   -- a shell and an OpenCode that each leave a mark when run at all
   local dir = put(put(put(script(ran .. plays(NEWER)), "bash", ran), "sh", ran), "fish", ran)
+  put(put(dir, "tcsh", ran), "pwsh", ran)
   local function refused(name, cmd)
     local a, why = os_.argv(cmd, { PATH = dir }, folder())
     ok("[11] " .. name .. ": refused, saying to put the flag inside the line", a == nil and type(why) == "string"
@@ -347,11 +351,16 @@ do
   refused("behind a launcher, after the shell's other options",
     { "env", "FOO=bar", "bash", "--login", "-o", "pipefail", "-c", "opencode" })
   refused("a longer word in the line is not the flag", { dir .. "/bash", "-ic", "opencode --standalone-ish" })
+  refused("after an option of the shell's that takes a word (fish -C)", { "fish", "-C", "set -x A 1", "-c", "opencode" })
+  refused("a shell of another family (tcsh -c)", { "tcsh", "-c", "opencode" })
+  refused("pwsh's -Command", { "pwsh", "-NoProfile", "-Command", "opencode" })
+  refused("a -- before the line", { "sh", "-c", "--", "opencode" })
   for name, cmd in pairs({
     ["a line that says --standalone"] = { "bash", "-lc", "opencode --standalone" },
     ["a line that names its server"] = { "sh", "-c", "exec opencode --server=http://localhost:4096 --model provider/model" },
     ["fish's --command=line"] = { "fish", "--command=opencode --model provider/model --standalone" },
     ["a quoted flag in the line"] = { "bash", "-c", "opencode '--standalone'" },
+    ["a line after a --"] = { "sh", "-c", "--", "opencode --standalone" },
   }) do
     local a = os_.argv(cmd, { PATH = dir }, folder())
     ok("[11] " .. name .. " starts as it is", vim.deep_equal(a, {}), vim.inspect(a))
@@ -366,6 +375,18 @@ do
     b == nil and type(bwhy) == "string" and bwhy:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ b, bwhy }))
   local c = os_.argv({ "opencode", "--prompt", "run it", "bash", "-c", "ls" }, { PATH = opencode(NEWER) }, folder())
   ok("[11] a shell among OpenCode's own words is no shell's line", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
+  -- OpenCode's own -c (--continue) behind a launcher that is told the user's shell
+  local ENVS = "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; *) break;; esac; done\n"
+    .. "p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
+  -- pin: a launcher with a -c of its own (`pin -c N COMMAND`), and one given a folder first
+  local launchers = put(put(put(opencode(NEWER), "env", ENVS), "pin", "[ \"$1\" = -c ] && shift 2\np=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"),
+    "go-in", "shift; p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n")
+  local d = os_.argv({ "env", "SHELL=/bin/bash", "pin", "-c", "0", "opencode" }, { PATH = launchers }, folder())
+  ok("[11] an environment word that names the user's shell is no shell: a launcher's own -c after it is no line",
+    vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
+  local e = os_.argv({ "go-in", "sh", "opencode", "-c" }, { PATH = launchers }, folder())
+  ok("[11] OpenCode's own -c, after a launcher's argument named as a shell is, is no shell's line",
+    vim.deep_equal(e, { "--standalone" }), vim.inspect(e))
 end
 
 -- [12] a help is OpenCode's own only by its command's line
@@ -454,6 +475,34 @@ do
     vim.inspect({ g, gwhy, ran = vim.uv.fs_stat(mark) ~= nil }))
   local h = os_.argv({ "opencode", "--", "opencode", "--standalone" }, { PATH = opencode(NEWER) }, folder())
   ok("[13] and a --standalone after its own -- is still no option", h == nil, vim.inspect(h))
+end
+
+-- [14] a refusal names what was read by its first and last words
+do
+  local SECRET, KEY = "s3cr3t-value", "k3y-value"
+  -- a launcher that passes everything on, to an OpenCode whose help fails
+  local PASS = "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; --key) shift 2;; *) break;; esac; done\n"
+    .. "p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
+  local failing = put(script("[ \"$1\" = --version ] && echo 'opencode v2.0.0' && exit 0\nexit 3\n"), "env", PASS)
+  local a, why = os_.argv({ "env", "API_TOKEN=" .. SECRET, "--key", KEY, "opencode", "--model", "provider/model" },
+    { PATH = failing }, folder())
+  ok("[14] an OpenCode that can't be read behind a launcher: refused, naming the launcher and opencode",
+    a == nil and type(why) == "string" and why:find("env … opencode --help: exit 3", 1, true) ~= nil, vim.inspect({ a, why }))
+  ok("[14] and the launcher's own words are not in the message: no environment value, no option's value",
+    type(why) == "string" and why:find(SECRET, 1, true) == nil and why:find(KEY, 1, true) == nil
+      and why:find("API_TOKEN", 1, true) == nil, tostring(why))
+  -- the same launcher before a help that isn't OpenCode's
+  local foreign = put(script("case \"$1\" in --version) echo 'tool 1.0.0';; --help) echo 'not a help';; esac\n"), "env", PASS)
+  local b, bwhy = os_.argv({ "env", "API_TOKEN=" .. SECRET, "--key", KEY, "opencode" }, { PATH = foreign }, folder())
+  ok("[14] a help that isn't OpenCode's behind a launcher: refused, naming the launcher and opencode",
+    b == nil and type(bwhy) == "string" and bwhy:find("`env … opencode --help` doesn't read as OpenCode's", 1, true) ~= nil,
+    vim.inspect({ b, bwhy }))
+  ok("[14] and the launcher's own words are not in that message either",
+    type(bwhy) == "string" and bwhy:find(SECRET, 1, true) == nil and bwhy:find(KEY, 1, true) == nil
+      and bwhy:find("API_TOKEN", 1, true) == nil, tostring(bwhy))
+  local c, cwhy = os_.argv({ "env", "opencode" }, { PATH = foreign }, folder())
+  ok("[14] two words are named whole", c == nil and type(cwhy) == "string"
+    and cwhy:find("`env opencode --help`", 1, true) ~= nil, tostring(cwhy))
 end
 
 io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))
