@@ -4,7 +4,7 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
-## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, a refused help is read again
+## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, no help is kept between starts
 
 - **An OpenCode `cmd` is read in three forms, and no other starts.** v0.4.4 looked for the word
   named `opencode` anywhere in the command and asked through whatever stood before it. That does
@@ -24,11 +24,20 @@ All notable changes to `auto-agents.nvim` are documented here.
   launcher is asked as the program, its help is not OpenCode's, and what stands behind it is never
   run to find out. v0.4.4 ran `launcher … opencode --help`; behind a shell it did not know by
   name, or one hidden by a folder named `opencode`, that started a bare OpenCode.
-- **A help the OpenCode safeguard refuses is never kept.** A CLI's help was kept by its binary, its
-  time, its version and the words it starts with, whatever it said. An OpenCode that once answered
-  `--help` with nothing, or a wrapper's own text, and exit 0, was then refused from the kept copy
-  on every start until its binary or version changed or Neovim restarted. A help its asker can't
-  use is now read again at the next start, whoever it was kept for.
+- **No help is kept between starts.** A CLI's help was kept by its binary, its time, its
+  `--version` line and the words it starts with. That had two faults. An OpenCode that once
+  answered `--help` with nothing, or a wrapper's own text, and exit 0, was refused from the kept
+  copy on every start until its binary or version changed or Neovim restarted. And a wrapper that
+  answers `--version` itself and picks its OpenCode by the folder or the environment gave one slot
+  the answer read for another: an older help kept from one workspace started a newer OpenCode
+  elsewhere without the flag. Every start now reads the help of the CLI it will run, in its own
+  environment and folder. It costs no more, since the version line was read at every start
+  already, to find the kept help. The Codex safeguard asks the same probe and changes with it.
+- **What the safeguard does not show.** A program is taken for an OpenCode by its name when the
+  command says the flag, and by its help otherwise. Neither shows what the configured program does
+  with its words: a `cmd` is the user's own, a wrapper named `opencode` that drops them is not
+  seen, a program of another name is run with `--help` to be asked, and `env` and `mise` are read
+  as the stock programs of those names.
 - **A refusal shows less.** What was read is named by its program and the file name of its last
   word (`env … opencode`), whatever stood between and whatever folders led to it. A command whose
   first word is a `NAME=value` is refused before anything is read, and shows none of it.

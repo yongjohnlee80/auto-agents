@@ -32,6 +32,14 @@
 ---`env` with options of its own) is read as the program, and refused when its help is not
 ---OpenCode's: what stands behind it is never run to find out.
 ---
+---What this shows, and what it does not. A command's words reach its program, since Neovim starts
+---it; and a program is taken for an OpenCode by its name when the command says the flag, by its
+---help otherwise. Neither shows what the configured program does with its words. A `cmd` is the
+---user's own: a wrapper named opencode that drops them is not seen, a program of another name is
+---run with `--help` to be asked, and `env` and `mise` are read as the stock programs of those
+---names. Every start asks anew, in its own environment and folder: no answer is kept from one
+---start to the next.
+---
 ---A refusal names what was read by its first and last words alone (cli_probe.shown): the words
 ---between are the user's own, an environment value given inline among them. A command whose first
 ---word is a NAME=value is refused before anything is read, and shows none of it.
@@ -152,7 +160,7 @@ function M.argv(cmd, env, cwd)
   local direct = name == "opencode"
   if explicit and direct then return {} end
   local launch = vim.list_slice(cmd, 1, at)
-  local help, why = probe.help(launch, env, cwd, M.TIMEOUT_MS, function(h) return reads(h) ~= nil end)
+  local help, why = probe.help(launch, env, cwd, M.TIMEOUT_MS)
   if not help then
     return nil, ("can't tell whether OpenCode takes %s, %s (%s): start it again, or %s")
       :format(M.FLAG, WHAT, why, direct and ("put %s in its command"):format(M.FLAG) or FORMS)
@@ -169,8 +177,5 @@ function M.argv(cmd, env, cwd)
   end
   return { M.FLAG }
 end
-
----Test seam: forget the kept answers.
-function M._reset_for_tests() probe._reset_for_tests() end
 
 return M

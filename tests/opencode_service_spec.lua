@@ -10,17 +10,17 @@
 --       (and seen to hang), --version alone answering
 --   [3] a failure is never kept: once the same OpenCode answers, the next probe gives the flag
 --   [4] each start reads the OpenCode it will run: one shim picking another OpenCode by the folder
---       or by the agent's env, in either order
+--       or by the agent's env, in either order; and a wrapper whose --version line is the same
+--       whichever it picks, so nothing but its help tells the two apart
 --   [5] a command that already says --standalone, or names its server with --server, adds nothing
 --       and runs no probe
 --   [6] the safeguard applies to every configured opencode slot with a command, with a crew setup
 --       or without, and to no other kind
---   [7] one binary asked about two flags keeps an answer for each (the Codex safeguard asks the
---       same probe)
+--   [7] one binary asked about two flags answers each (the Codex safeguard asks the same probe)
 --   [8] the command a spawn starts with: an opencode slot's own, then --standalone; a Codex slot's
 --       still its --no-daemon; another kind's untouched; unknown gives no command, and why
 --   [9] the help read is the one of the OpenCode the command runs: through `env NAME=value`
---       before the program, kept by those words too; a program of another name is an OpenCode
+--       before the program, each start through its own words; a program of another name is an OpenCode
 --       when its help reads as OpenCode's, and is asked even when the command says the flag; a
 --       help that isn't OpenCode's (another launcher's own, an empty one, another tool's) is
 --       refused, saying what to do, never taken for an OpenCode before the flag
@@ -39,9 +39,9 @@
 --       never run; after opencode itself every word is its own
 --  [14] a refusal names what was read by its first and last words: an environment value given
 --       inline is never in the message, nor is a NAME=value that starts a command
---  [15] a help that isn't OpenCode's is never kept: once the same OpenCode, of the same version,
---       answers with its own help, the next start reads it; and a help another asker kept is read
---       again for one that can't use it
+--  [15] no help is kept: after an empty help or another program's, each with exit 0, the same
+--       OpenCode of the same version answering with its own help gets the flag at the next start;
+--       and a binary the Codex safeguard asked first is read again when asked as an OpenCode
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -192,6 +192,28 @@ do
     local a = argv(shim, c[2], c[3])
     ok("[4] " .. c[1], vim.deep_equal(a, c[4]), vim.inspect(a))
   end
+
+  -- a wrapper that answers --version itself, with one line, and picks its OpenCode by the folder or
+  -- the environment: nothing it prints but the help says which one a start runs
+  local function steady()
+    return script("if [ -f .opencode-newer ] || [ \"$OPENCODE_PICK\" = newer ]; then v=2; else v=1; fi\n"
+      .. "case \"$1\" in --version) echo 'opencode-wrapper 1.0.0';; --help) if [ $v = 2 ]; then printf '%s\\n' " .. said(NEWER)
+      .. "; else printf '%s\\n' " .. said(OLDER) .. "; fi;; esac\n")
+  end
+  for _, first in ipairs({ "older", "newer" }) do
+    local dir, got = steady(), {}
+    for _, which in ipairs(first == "older" and { "older", "newer" } or { "newer", "older" }) do
+      got[which] = argv(dir, which == "older" and older or newer)
+    end
+    ok("[4] a wrapper of one version line that picks by the folder, asked in the " .. first .. " folder first: each start reads its own",
+      vim.deep_equal(got.older, {}) and vim.deep_equal(got.newer, { "--standalone" }), vim.inspect(got))
+    local wdir, cwd, env = steady(), folder(), {}
+    for _, which in ipairs(first == "older" and { "older", "newer" } or { "newer", "older" }) do
+      env[which] = argv(wdir, cwd, which == "newer" and { OPENCODE_PICK = "newer" } or nil)
+    end
+    ok("[4] a wrapper of one version line that picks by the agent's env, asked " .. first .. " first: each start reads its own",
+      vim.deep_equal(env.older, {}) and vim.deep_equal(env.newer, { "--standalone" }), vim.inspect(env))
+  end
 end
 
 do
@@ -291,7 +313,7 @@ do
     end
     ok("[9] a command behind a launcher is read through it (env FOO=bar opencode), asked " .. order[1] .. " first",
       vim.deep_equal(got.bar, { "--standalone" }), vim.inspect(got))
-    ok("[9] and kept by the launcher's words: the same launcher with other words is read again, asked " .. order[1] .. " first",
+    ok("[9] and the same launcher with other words is read through those, asked " .. order[1] .. " first",
       vim.deep_equal(got.other, {}), vim.inspect(got))
   end
 
@@ -588,7 +610,7 @@ do
       and hwhy:find(SECRET, 1, true) == nil and hwhy:find("API_TOKEN", 1, true) == nil, vim.inspect({ h, hwhy }))
 end
 
--- [15] a help that isn't OpenCode's is never kept
+-- [15] no help is kept
 do
   -- one --version line throughout; while the folder holds `odd`, --help exits 0 with what odd says
   local function wavering(odd)
@@ -604,12 +626,12 @@ do
       and why:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ a, why }))
     os.remove(dir .. "/odd")
     local b = argv(dir, cwd)
-    ok("[15] " .. name .. ", then its own help at the same version: the flag (the refused help wasn't kept)",
+    ok("[15] " .. name .. ", then its own help at the same version: the flag",
       vim.deep_equal(b, { "--standalone" }), vim.inspect(b))
     local c = argv(dir, cwd)
-    ok("[15] " .. name .. ": and the help it accepted is kept", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
+    ok("[15] " .. name .. ": and the start after that reads it again, the same", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
   end
-  -- kept for an asker that takes any help (the Codex safeguard), then asked as an OpenCode
+  -- asked first by a safeguard that takes any help (Codex's), then as an OpenCode
   local cd = require("auto-agents.codex_daemon")
   cd.TIMEOUT_MS = 300
   local dir, cwd = wavering("true"), folder()
@@ -617,7 +639,7 @@ do
   ok("[15] the Codex safeguard takes an empty help as a CLI without its flag", vim.deep_equal(first, {}), vim.inspect(first))
   os.remove(dir .. "/odd")
   local d = os_.argv({ dir .. "/opencode" }, { PATH = dir }, cwd)
-  ok("[15] the same binary asked as an OpenCode is read again, not answered from that kept help",
+  ok("[15] the same binary asked as an OpenCode is read again, not answered from what Codex's safeguard read",
     vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
 end
 
