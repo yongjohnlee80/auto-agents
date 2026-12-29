@@ -27,7 +27,16 @@ CODEX = "tests/codex_daemon_spec.lua"
 KEY = '    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\\0", 2) }, "\\0")'
 HELP = '  local help, why = run(argv, "--help", env, cwd, ms)\n  if not help then return nil, why end'
 SYSTEM = '    return vim.system(cmd, { cwd = cwd, env = env, text = true, timeout = ms }):wait()'
-OWN = '    if a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=") then'
+OWN = '  return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")'
+NAMED = '    if named(a) and not folder(a, cwd) then at[#at + 1] = i end'
+KIND = '      if explicit or kind == "before" then return {} end'
+ITS = '    if l:find("^%s*opencode%s+[<%[]") then its = true end'
+BEFORE = '    if l:find("^%s*opencode%s+%[project%]") then before = true end'
+SAYS = '    if says(script) then return {} end'
+DASHES = '    if cmd[i] == "--" then return false, true end'
+HELD = ('  M.state.slot_spawning[slot] = true\n'
+        '  local ok, bufnr = pcall(start_main_slot_terminal, slot, winid)\n'
+        '  M.state.slot_spawning[slot] = nil')
 REFUSED = ('    require("auto-agents.crew_server").stop(server)\n'
            '    require("auto-agents.crew").finish(crew_session, "start_failed")\n'
            '    if editor_token then require("auto-agents.editor_socket").forget(spec.name, editor_token) end\n'
@@ -41,38 +50,71 @@ REFUSED = ('    require("auto-agents.crew_server").stop(server)\n'
 MATRICES = {
     "opencode_service": [
         (SERVICE, OS, "unknown taken as an OpenCode before the flag", "[2] help fails: refused",
-         '  if not help then\n    return nil, ("can\'t tell whether OpenCode takes',
-         '  if not help then\n    do return {} end\n    return nil, ("can\'t tell whether OpenCode takes'),
-        (SERVICE, OS, "a help that isn't OpenCode's taken for an OpenCode before the flag", "[9] a launcher whose help isn't OpenCode's is refused",
-         '  if not help:lower():find("opencode", 1, true) then\n    return nil,', '  if false then\n    return nil,'),
+         '    if not help then\n      return nil, ("can\'t tell whether OpenCode takes',
+         '    if not help then\n      do return {} end\n      return nil, ("can\'t tell whether OpenCode takes'),
+        (SERVICE, OS, "a help that isn't OpenCode's started as it is", "[9] a launcher whose help isn't OpenCode's is refused",
+         '  return nil, ("can\'t tell whether its command runs an OpenCode that takes',
+         '  do return {} end\n  return nil, ("can\'t tell whether its command runs an OpenCode that takes'),
         (SERVICE, OS, "the command's first word read, not the OpenCode it runs", "[9] a command behind a launcher is read through it",
-         '    if vim.fs.basename(a) == "opencode" then return vim.list_slice(cmd, 1, i), i + 1 end',
-         '    if false then return vim.list_slice(cmd, 1, i), i + 1 end'),
+         NAMED, '    if false then at[#at + 1] = i end'),
         (SERVICE, OS, "a path's file name not read", "[9] behind a launcher, a path to opencode is the word named opencode",
-         '    if vim.fs.basename(a) == "opencode" then', '    if a == "opencode" then'),
+         'local function named(a) return vim.fs.basename(a) == "opencode" end', 'local function named(a) return a == "opencode" end'),
         (SERVICE, OS, "--server not skipped", "[5] one that names its server with --server adds nothing",
-         OWN, '    if a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or vim.startswith(a, "--server=") then'),
+         OWN, '  return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or vim.startswith(a, "--server=")'),
         (SERVICE, OS, "--server=URL not skipped", "[5] nor one that says --server=URL",
-         OWN, '    if a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" then'),
+         OWN, '  return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server"'),
         (SERVICE, OS, "--standalone already there not skipped", "[5] a command with --standalone already adds nothing, no probe",
-         OWN, '    if vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=") then'),
+         OWN, '  return vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")'),
         (SERVICE, OS, "--standalone=true not the flag", "[10] --standalone=true is the flag too",
-         OWN, '    if a == M.FLAG or a == "--server" or vim.startswith(a, "--server=") then'),
+         OWN, '  return a == M.FLAG or a == "--server" or vim.startswith(a, "--server=")'),
         (SERVICE, OS, "another flag asked", "[1] an OpenCode that takes --standalone gets it",
          'M.FLAG = "--standalone"', 'M.FLAG = "--no-daemon"'),
         (SERVICE, OS, "the probe's time not OpenCode's own", "[2] help hangs: bounded by the probe's time",
-         '  local help, why = probe.help(words, env, cwd, M.TIMEOUT_MS)', '  local help, why = probe.help(words, env, cwd, 5000)'),
+         '    local help, why = probe.help(words, env, cwd, M.TIMEOUT_MS)', '    local help, why = probe.help(words, env, cwd, 5000)'),
         (SERVICE, OS, "an OpenCode before the flag given it", "[1] an OpenCode before it gets nothing",
-         '  if not help:find(M.FLAG, 1, true) then return {} end', '  if false then return {} end'),
+         KIND, '      if explicit then return {} end'),
         (SERVICE, OS, "a -- not seen", "[10] with an OpenCode that takes the flag: refused, saying to put it before the --",
-         '    if a == "--" then\n      ended = true', '    if false then\n      ended = true'),
+         DASHES, '    if false then return false, true end'),
         (SERVICE, OS, "a --standalone after the -- taken for the flag", "[10] a --standalone after the -- is no option: refused all the same",
-         '      ended = true -- the words after it are no options\n      break', '      ended = true -- the words after it are no options'),
+         DASHES, '    if cmd[i] == "--" and not vim.tbl_contains(cmd, M.FLAG) then return false, true end'),
         (SERVICE, OS, "a launcher's own -- taken for OpenCode's", "[10] a launcher's own -- before opencode is not the end of OpenCode's options",
-         '  for i = after, #cmd do', '  for i = 2, #cmd do'),
+         '      local explicit, ended = said(cmd, i + 1)', '      local explicit, ended = said(cmd, 2)'),
         (SERVICE, OS, "an OpenCode before the flag refused for its --", "[10] with an OpenCode before the flag: started as it is",
-         '  if not help:find(M.FLAG, 1, true) then return {} end',
-         '  if ended then return nil, "its command ends its options" end\n  if not help:find(M.FLAG, 1, true) then return {} end'),
+         KIND, '      if explicit then return {} end\n      if ended then return nil, "its command ends its options" end\n      if kind == "before" then return {} end'),
+        (SERVICE, OS, "a shell's command line read as the command's own words", "[11] a shell's command line (bash -lc opencode): refused",
+         '  local script = line(cmd)\n', '  local script = nil\n'),
+        (SERVICE, OS, "a word after the shell's line taken for the flag", "[11] a --standalone after the line is the shell's word: refused",
+         SAYS, '    if says(script) or vim.tbl_contains(cmd, M.FLAG) then return {} end'),
+        (SERVICE, OS, "the flag inside the shell's line not seen", "[11] a line that says --standalone starts as it is",
+         SAYS, '    if false then return {} end'),
+        (SERVICE, OS, "a longer word in the line taken for the flag", "[11] a longer word in the line is not the flag: refused",
+         '    if t:find("[%s\\"\']" .. vim.pesc(flag) .. "[%s=\\"\']") then return true end', '    if t:find(flag, 1, true) then return true end'),
+        (SERVICE, OS, "a shell's option that takes a word hides its line", "[11] behind a launcher, after the shell's other options: refused",
+         '        j = j + (VALUED[o] and 2 or 1)', '        j = j + 1'),
+        (SERVICE, OS, "--command=line not a shell's line", "[11] fish's --command=line starts as it is",
+         '        if vim.startswith(o, "--command=") then return o:sub(#"--command=" + 1) end', '        if false then return "" end'),
+        (SERVICE, OS, "a help that mentions opencode taken for OpenCode's", "[12] a wrapper's help that mentions opencode and has a --standalone of its own: refused",
+         ITS, '    if l:lower():find("opencode", 1, true) then its = true end'),
+        (SERVICE, OS, "OpenCode's command in a sentence taken for its line", "[12] a help with OpenCode's command in a sentence: refused",
+         ITS, '    if l:find("opencode%s+[<%[]") then its = true end'),
+        (SERVICE, OS, "a mention of opencode taken for the older command", "[12] an OpenCode's line with neither the flag nor the older command: refused",
+         BEFORE, '    if l:lower():find("opencode", 1, true) then before = true end'),
+        (SERVICE, OS, "a flag's line alone taken for an OpenCode's help", "[9] another tool's help that names the flag is refused",
+         '  if not its then return nil end', '  if false then return nil end'),
+        (SERVICE, OS, "the flag in a sentence taken for a line of its own", "[12] the flag in a sentence is no line of its own",
+         '    if (l .. " "):find("^%s*" .. vim.pesc(M.FLAG) .. "[%s,=]") then takes = true end', '    if l:find(M.FLAG, 1, true) then takes = true end'),
+        (SERVICE, OS, "a folder named opencode read as the OpenCode", "[13] a folder named opencode before the command is an argument",
+         NAMED, '    if named(a) then at[#at + 1] = i end'),
+        (SERVICE, OS, "a folder not seen from the agent's folder", "[13] nor is one given from the agent's folder",
+         '  return vim.fn.isdirectory(a:sub(1, 1) == "/" and a or vim.fs.joinpath(cwd, a)) == 1', '  return vim.fn.isdirectory(a) == 1'),
+        (SERVICE, OS, "only the first word named opencode read", "[13] a launcher's own argument named opencode is passed over for the next word, whose OpenCode takes the flag",
+         "    -- another program's help: this word was that program's own argument, and the next one is read", '    break'),
+        (SERVICE, OS, "with no word named opencode, a launcher's -- hides the flag", "[13] with no word named opencode, a --standalone after the launcher's -- starts as it is",
+         '      if own(cmd[i]) then return {} end', '      if cmd[i] == "--" then break end\n      if own(cmd[i]) then return {} end'),
+        (SERVICE, OS, "with no word named opencode, a -- not seen", "[13] with no such word and a -- in the command, the flag can't be added",
+         '      if anywhere then explicit, ended = false, vim.tbl_contains(cmd, "--") end', '      if anywhere then explicit, ended = false, false end'),
+        (SERVICE, OS, "after opencode itself, a later word named opencode is read", "[13] a command that starts with opencode is read as that one alone",
+         '  if at[1] == 1 then at = { 1 } end', '  if false then at = { 1 } end'),
         (SERVICE, P, "kept by the binary alone, not its version", "[4] the newer folder",
          KEY, KEY.replace('vim.trim(version), ', '')),
         (SERVICE, P, "kept by the binary alone, not the launcher's words", "[9] and kept by the launcher's words",
@@ -107,6 +149,10 @@ MATRICES = {
          REFUSED, REFUSED.replace('    require("auto-agents.crew").finish(crew_session, "start_failed")\n', '')),
         (SPAWN, I, "a refusal is no error", "[5] one error names the agent, the flag and what to do",
          REFUSED, REFUSED.replace('vim.log.levels.ERROR', 'vim.log.levels.WARN')),
+        (SPAWN, I, "the slot's mark not held while it starts", "[7] a second focus of the slot during its start returns without raising, and starts nothing",
+         HELD, HELD.replace('M.state.slot_spawning[slot] = true', 'M.state.slot_spawning[slot] = nil')),
+        (SPAWN, I, "a start that raises keeps the slot's mark", "[8] and its next start goes through, with the flag",
+         HELD, HELD.replace('  M.state.slot_spawning[slot] = nil', '  if ok then M.state.slot_spawning[slot] = nil end')),
     ],
     "codex_daemon": [
         (CODEX, CD, "unknown taken as a Codex before the flag", "[2] help fails: refused",
