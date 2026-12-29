@@ -10,23 +10,31 @@
 ---environment: an OpenCode whose `--help` names the flag is started with it, with a crew setup or
 ---without (AutoDoc's setup gives OpenCode no server of its own).
 ---
----Which OpenCode a command runs is asked of the command (auto-agents.cli_probe reads a help):
+---The flag is OpenCode's only where the command's words are known to reach it. Neovim starts a
+---command's first word itself, with the rest as its words, so a command is read in three forms and
+---no other:
 ---
----  * A command that starts with a word named opencode runs that one; the rest are its words.
----  * Behind a launcher (`env FOO=bar opencode`, `mise exec opencode -- opencode`) each word named
----    opencode is read through the words before it, in order, until one answers as OpenCode. One
----    whose help is another program's was that program's own argument. A folder named opencode is
----    an argument, and is never read.
----  * With no such word the first word is read: a launcher that runs it, or an OpenCode of another
----    name.
----  * A command that starts a shell before any word named opencode (`bash -lc opencode`) is never
----    read. A word after a shell's line is the shell's and not OpenCode's, so asking `--version`
----    there would start OpenCode itself. It starts only in one form, the shell handed one line
----    that is OpenCode's own invocation with the flag in it (`bash -lc 'opencode --standalone'`);
----    any other use of a shell is refused, and nothing is run to find out.
+---  * the program and its words (`opencode --model x`): the program is the command's first word;
+---  * `env`, NAME=value words and nothing else, then the program (`env FOO=bar opencode`);
+---  * `mise exec` or `mise x`, its tools, `--`, then the program (`mise exec opencode -- opencode`).
+---
+---The program is asked what it takes through those words (auto-agents.cli_probe reads its help), so
+---the help read is the one of the OpenCode the start runs. It need not be named opencode: one of
+---another name is OpenCode when its help reads as OpenCode's. A program named opencode whose own
+---words say --standalone, or name its server with --server, is started as it is, and nothing is
+---run. Of another name it is asked all the same: a shell under another name would take the word
+---for its own.
+---
+---A command that starts a shell (`bash -lc 'opencode --standalone'`) is refused whatever its line
+---says, and nothing is run to find out. The line is the shell's to read, after its startup files:
+---opencode may be a function there, or found elsewhere, and a word after the line is the shell's.
+---So nothing shows that the OpenCode it runs is given the flag. Any other launcher (`nice`, an
+---`env` with options of its own) is read as the program, and refused when its help is not
+---OpenCode's: what stands behind it is never run to find out.
 ---
 ---A refusal names what was read by its first and last words alone (cli_probe.shown): the words
----between are the user's own, an environment value given inline among them.
+---between are the user's own, an environment value given inline among them. A command whose first
+---word is a NAME=value is refused before anything is read, and shows none of it.
 ---
 ---A help is OpenCode's own only with a line that begins with its command and what it takes:
 ---`opencode <subcommand> [flags]` from 2, `opencode [project]` before it. A help that only mentions
@@ -45,25 +53,13 @@ M.TIMEOUT_MS = 5000 -- each run of the CLI (a mise shim runs mise first)
 M.FLAG = "--standalone"
 
 local WHAT = "which gives an agent a server of its own instead of OpenCode's shared one"
+local FORMS = "start the command with opencode itself; before it there may be only env and NAME=value words, or mise exec, its tools and --"
 
--- the shells. A command that starts one of these before any word named opencode is a shell's
+-- the shells: a program of one of these names is refused, and never asked anything
 local SHELLS = {
   sh = true, bash = true, zsh = true, dash = true, ksh = true, mksh = true, ash = true, fish = true,
   csh = true, tcsh = true, nu = true, elvish = true, xonsh = true, pwsh = true, powershell = true,
 }
--- the option with which a shell is handed one line to run, and the options that may stand before
--- it: those that change nothing of how the line is read. PowerShell's are words, in any case
-local HANDS = { ["-c"] = true, ["-lc"] = true, ["-ic"] = true, ["-lic"] = true, ["-ilc"] = true, ["--command"] = true }
-local BEFORE = { ["-l"] = true, ["-i"] = true, ["--login"] = true }
-local POWERSHELL = { pwsh = true, powershell = true }
-local PS_HANDS = { ["-c"] = true, ["-command"] = true }
-local PS_BEFORE = { ["-noprofile"] = true, ["-nologo"] = true, ["-noninteractive"] = true }
-
----named is whether a's file name is opencode. A NAME=value is no program, whatever its value
----names (DEMO=/opt/opencode).
----@param a string
----@return boolean
-local function named(a) return vim.fs.basename(a) == "opencode" and not a:find("=", 1, true) end
 
 ---own is whether a is a word that keeps an OpenCode off the shared server by itself: --standalone,
 ---or a server named with --server.
@@ -73,88 +69,34 @@ local function own(a)
   return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")
 end
 
----folder is whether a is a path to a directory, seen from cwd.
+---option is whether a begins as an option does.
 ---@param a string
----@param cwd string
 ---@return boolean
-local function folder(a, cwd)
-  if not a:find("/", 1, true) then return false end
-  return vim.fn.isdirectory(a:sub(1, 1) == "/" and a or vim.fs.joinpath(cwd, a)) == 1
-end
+local function option(a) return a:sub(1, 1) == "-" end
 
----shell is where cmd starts a shell: the index of its first word named as one, before any word
----named opencode, or nil when it starts none. A NAME=value names none (SHELL=/bin/bash), and a
----folder of that name is an argument.
+---program is where cmd's program stands: its first word, or the word after a launcher in one of
+---the two forms that are read, `env NAME=value…` and `mise exec|x tool… --`. A launcher in any
+---other form (an option of its own, no program after it, a NAME=value where the program should be)
+---is the program itself: it is asked, and its help is not OpenCode's.
 ---@param cmd string[]
----@param cwd string
----@return integer|nil
-local function shell(cmd, cwd)
-  for i, a in ipairs(cmd) do
-    if named(a) then return nil end
-    if SHELLS[vim.fs.basename(a)] and not a:find("=", 1, true) and not folder(a, cwd) then return i end
-  end
-  return nil
-end
-
----line is the one line cmd hands the shell at index i to run, when cmd is that and nothing more:
----the shell, any of the few options that change no reading of the line, one option that hands it
----the line, and the line as cmd's last word. nil for any other use of a shell: another option, a
----script file, a word after the line (which the shell takes, not the line's command).
----@param cmd string[]
----@param i integer
----@return string|nil
-local function line(cmd, i)
-  local ps = POWERSHELL[vim.fs.basename(cmd[i])] == true
-  local function is(set, pset, o) return o ~= nil and (ps and pset[o:lower()] or not ps and set[o]) == true end
-  local j = i + 1
-  while is(BEFORE, PS_BEFORE, cmd[j]) do j = j + 1 end
-  if not is(HANDS, PS_HANDS, cmd[j]) then return nil end
-  if #cmd ~= j + 1 then return nil end
-  return cmd[j + 1]
-end
-
----words is text's words as a shell splits a line that has nothing in it but words: at blanks,
----with '…' and "…" each holding one piece of a word.
----@param text string
----@return string[]
-local function words(text)
-  local out, word = {}, nil
-  local i, n = 1, #text
-  while i <= n do
-    local c = text:sub(i, i)
-    if c == " " or c == "\t" then
-      if word ~= nil then out[#out + 1] = word end
-      word = nil
-    elseif c == "'" or c == '"' then
-      local j = text:find(c, i + 1, true) or (n + 1)
-      word = (word or "") .. text:sub(i + 1, j - 1)
-      i = j
-    else
-      word = (word or "") .. c
-    end
+---@return integer
+local function program(cmd)
+  local first = vim.fs.basename(cmd[1])
+  local i
+  if first == "env" then
+    i = 2
+    while cmd[i] and cmd[i]:find("=", 1, true) and not option(cmd[i]) do i = i + 1 end
+  elseif first == "mise" and (cmd[2] == "exec" or cmd[2] == "x") then
+    i = 3
+    while cmd[i] and not option(cmd[i]) do i = i + 1 end
+    if cmd[i] ~= "--" then return 1 end
     i = i + 1
+  else
+    return 1
   end
-  if word ~= nil then out[#out + 1] = word end
-  return out
-end
-
----literal is whether text, the line a shell is handed, is OpenCode's own invocation and keeps it
----off the shared server: nothing in it that a shell expands, redirects, joins, escapes or takes
----for a comment, so it is one command and its words; opencode its first word, or its first after
----exec; and --standalone or --server among the words after it, before a bare --. A line a shell
----could read another way is not one: the flag in it might not be OpenCode's.
----@param text string
----@return boolean
-local function literal(text)
-  if text:find("[;&|()<>$`#!*?%[%]{}~\\\n\r]") then return false end
-  local w = words(text)
-  local at = w[1] == "exec" and 2 or 1
-  if not w[at] or not named(w[at]) then return false end
-  for k = at + 1, #w do
-    if w[k] == "--" then return false end
-    if own(w[k]) then return true end
-  end
-  return false
+  local a = cmd[i]
+  if not a or option(a) or a:find("=", 1, true) then return 1 end
+  return i
 end
 
 ---reads is which OpenCode help is the help of: "takes" (a line of its own names the flag),
@@ -186,63 +128,46 @@ local function said(cmd, from)
 end
 
 ---argv is what an OpenCode agent adds to its command: { "--standalone" } when its OpenCode takes
----the flag, {} when it predates it, and nil and why when that can't be told or the flag can't be
----added (the start is then refused). A command whose own words already say --standalone, or name
----its server with --server, adds nothing, and nothing is run. A command that ends its options
----with -- can't take the flag after it: with an OpenCode that takes the flag, it is refused. A
----command that starts a shell is the one form literal takes, or is refused, with nothing run.
+---the flag, {} when it predates it or the command says it already, and nil and why when that
+---can't be told or the flag can't be added (the start is then refused). A program named opencode
+---whose own words say --standalone, or name its server with --server, adds nothing, and nothing
+---is run. A command that ends its options with -- can't take the flag after it: with an OpenCode
+---that takes the flag, it is refused. A command that starts a shell is refused, with nothing run.
 ---@param cmd string[]
 ---@param env table|nil
 ---@param cwd string
 ---@return string[]|nil, string|nil
 function M.argv(cmd, env, cwd)
-  local at_shell = shell(cmd, cwd)
-  if at_shell then
-    local text = line(cmd, at_shell)
-    if text and literal(text) then return {} end
-    return nil, ("its command starts a shell, which can't be asked what its OpenCode takes, and a word added after its line would not reach OpenCode: give the command as opencode and its own words, with no shell, or as the shell, -c and one line that is only opencode and its words with %s among them (`bash -lc 'opencode %s'`); %s is what %s")
+  if cmd[1]:find("=", 1, true) then
+    return nil, ("its command starts with a NAME=value, which is no program, so nothing shows its OpenCode is given %s: put env before it (`env NAME=value opencode`)")
+      :format(M.FLAG)
+  end
+  local at = program(cmd)
+  local name = vim.fs.basename(cmd[at])
+  if SHELLS[name] then
+    return nil, ("its command starts a shell, and nothing shows that the OpenCode a shell's line runs is given %s: the line is the shell's to read, after its startup files, and a word added after it would be the shell's. Give the command as opencode and its own words, with no shell (`opencode %s`); %s is what %s")
       :format(M.FLAG, M.FLAG, M.FLAG, WHAT:gsub("^which ", ""))
   end
-  -- where the words named opencode stand
-  local at = {}
-  for i, a in ipairs(cmd) do
-    if named(a) and not folder(a, cwd) then at[#at + 1] = i end
+  local explicit, ended = said(cmd, at + 1)
+  local direct = name == "opencode"
+  if explicit and direct then return {} end
+  local launch = vim.list_slice(cmd, 1, at)
+  local help, why = probe.help(launch, env, cwd, M.TIMEOUT_MS, function(h) return reads(h) ~= nil end)
+  if not help then
+    return nil, ("can't tell whether OpenCode takes %s, %s (%s): start it again, or %s")
+      :format(M.FLAG, WHAT, why, direct and ("put %s in its command"):format(M.FLAG) or FORMS)
   end
-  if at[1] == 1 then at = { 1 } end -- the command starts with opencode itself: the rest are its words
-  -- with no word named opencode the first word is read, and since none says where OpenCode's words
-  -- begin, the command's own flag counts wherever it stands
-  local anywhere = #at == 0
-  if anywhere then
-    at = { 1 }
-    for i = 2, #cmd do
-      if own(cmd[i]) then return {} end
-    end
-  elseif said(cmd, at[1] + 1) then
-    return {}
+  local kind = reads(help)
+  if not kind then
+    return nil, ("can't tell whether its command runs an OpenCode that takes %s, %s (`%s --help` doesn't read as OpenCode's): %s")
+      :format(M.FLAG, WHAT, probe.shown(launch), direct and ("put %s in its command"):format(M.FLAG) or FORMS)
   end
-  local words
-  for _, i in ipairs(at) do
-    words = vim.list_slice(cmd, 1, i)
-    local help, why = probe.help(words, env, cwd, M.TIMEOUT_MS, function(h) return reads(h) ~= nil end)
-    if not help then
-      return nil, ("can't tell whether OpenCode takes %s, %s (%s): start it again, or put %s in its command")
-        :format(M.FLAG, WHAT, why, M.FLAG)
-    end
-    local kind = reads(help)
-    if kind then
-      local explicit, ended = said(cmd, i + 1)
-      if anywhere then explicit, ended = false, vim.tbl_contains(cmd, "--") end
-      if explicit or kind == "before" then return {} end
-      if ended then
-        return nil, ("its command ends its options with --, so %s, %s, can't be added after it: put %s before the --")
-          :format(M.FLAG, WHAT, M.FLAG)
-      end
-      return { M.FLAG }
-    end
-    -- another program's help: this word was that program's own argument, and the next one is read
+  if explicit or kind == "before" then return {} end
+  if ended then
+    return nil, ("its command ends its options with --, so %s, %s, can't be added after it: put %s before the --")
+      :format(M.FLAG, WHAT, M.FLAG)
   end
-  return nil, ("can't tell whether its command runs an OpenCode that takes %s, %s (`%s --help` doesn't read as OpenCode's): put %s in its command, or start the command with opencode itself")
-    :format(M.FLAG, WHAT, probe.shown(words), M.FLAG)
+  return { M.FLAG }
 end
 
 ---Test seam: forget the kept answers.
