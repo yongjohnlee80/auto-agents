@@ -20,8 +20,7 @@
 --       still under way (after its registration) starts nothing, and ends and forgets nothing
 --   [8] a start that raises frees the slot: its next start goes through
 --   [9] a slot whose command starts a shell: refused as any refusal is, with the shell never run,
---       unless it is the one form that says the flag in its line, which reaches the terminal as
---       it was written
+--       and so is one whose line says the flag
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -365,7 +364,7 @@ end
 do
   local l0, m0, f0, e0, before = #launched, #minted, #forgotten, #exits(), #notices
   focus(8)
-  ok("[9] a shell's command that is not the one form: nothing reaches the terminal, and the slot has none",
+  ok("[9] a shell's command: nothing reaches the terminal, and the slot has none",
     #launched == l0 and aa.state.slot_terminals[8] == nil, seen())
   local mine = minted[#minted]
   ok("[9] the token minted for it is forgotten, and its crew session ends start_failed",
@@ -376,14 +375,13 @@ do
   for i = before + 1, #notices do
     if notices[i].level == vim.log.levels.ERROR then errors[#errors + 1] = notices[i].msg end
   end
-  ok("[9] one error names the agent, the flag and how a shell may be used",
+  ok("[9] one error names the agent, the flag and that the command takes no shell",
     #errors == 1 and errors[1]:find("eight did not start", 1, true) ~= nil and errors[1]:find("--standalone", 1, true) ~= nil
       and errors[1]:find("with no shell", 1, true) ~= nil, vim.inspect(errors))
   ok("[9] and the shell was never run to find out", vim.uv.fs_stat(shell_ran) == nil)
   focus(9)
-  local cmd = launched[#launched] and launched[#launched].cmd
-  ok("[9] the one form, a shell handed a line that is opencode with the flag, reaches the terminal as it was written",
-    #launched == l0 + 1 and vim.deep_equal(cmd, { "tcsh", "-c", "opencode --model provider/model --standalone" }), seen())
+  ok("[9] a shell handed a line that says the flag is refused all the same: nothing reaches the terminal",
+    #launched == l0 and aa.state.slot_terminals[9] == nil, seen())
   ok("[9] and its shell was not run to find out either", vim.uv.fs_stat(shell_ran) == nil)
 end
 

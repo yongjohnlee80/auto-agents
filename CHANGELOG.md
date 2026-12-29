@@ -4,28 +4,34 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
-## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a refused help is read again, a shell starts in one form alone
+## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, a refused help is read again
 
+- **An OpenCode `cmd` is read in three forms, and no other starts.** v0.4.4 looked for the word
+  named `opencode` anywhere in the command and asked through whatever stood before it. That does
+  not show that the OpenCode which runs is given the flag. Now the program is the command's first
+  word (`opencode --model x`), or the word after `env` and its `NAME=value` words
+  (`env FOO=bar opencode`), or the word after `mise exec` (or `mise x`), its tools and `--`
+  (`mise exec opencode -- opencode`). It is asked for its help through those words and no others.
+  It may have another name (a wrapper that passes its words on): it is an OpenCode when its help
+  reads as OpenCode's, and it is asked even when the command says `--standalone`.
+- **A `cmd` that starts a shell does not start.** `bash -lc 'opencode --standalone'` was let
+  start. But the line is the shell's to read, after its startup files, where `opencode` may be a
+  function or found elsewhere, and a `--standalone` after the line is the shell's own word. A
+  shell, first or behind `env` or `mise exec`, is now refused with nothing run, and the message
+  says to give the command as `opencode` and its own words. **This refuses commands v0.4.4
+  started.**
+- **Any other launcher is refused too** (`nice opencode`, `env -i opencode`, `mise run …`). The
+  launcher is asked as the program, its help is not OpenCode's, and what stands behind it is never
+  run to find out. v0.4.4 ran `launcher … opencode --help`; behind a shell it did not know by
+  name, or one hidden by a folder named `opencode`, that started a bare OpenCode.
 - **A help the OpenCode safeguard refuses is never kept.** A CLI's help was kept by its binary, its
   time, its version and the words it starts with, whatever it said. An OpenCode that once answered
   `--help` with nothing, or a wrapper's own text, and exit 0, was then refused from the kept copy
   on every start until its binary or version changed or Neovim restarted. A help its asker can't
   use is now read again at the next start, whoever it was kept for.
-- **A `cmd` that starts a shell starts in one form alone.** A shell's line was searched for
-  `--standalone`, which counted in a comment (`opencode # --standalone`), as another command's
-  word (`opencode && echo --standalone`) or as a redirection's file; and the line was looked for
-  by the shape of the shell's option, so `bash -Ec opencode` or PowerShell's `-CommandWithArgs`
-  was probed as a command, which started a bare OpenCode. Now a `cmd` with a shell before any word
-  named `opencode` is never probed, and starts only as the shell, `-c` (alone, or with `l` and
-  `i`; `--command`; PowerShell's `-c` or `-Command`, after `-NoProfile`, `-NoLogo` or
-  `-NonInteractive`), and one line as its last word that is OpenCode's own invocation: `opencode`
-  first, or after `exec`, with `--standalone` or `--server` among its words, and nothing a shell
-  expands, redirects, joins or escapes (`bash -lc 'opencode --standalone'`). Any other use of a
-  shell does not start, and says to give the command without one.
 - **A refusal shows less.** What was read is named by its program and the file name of its last
-  word (`env … opencode`), whatever stood between and whatever folders led to it. A `NAME=value`
-  whose value ends in `opencode` is no longer taken for the program, so it is neither read nor
-  shown.
+  word (`env … opencode`), whatever stood between and whatever folders led to it. A command whose
+  first word is a `NAME=value` is refused before anything is read, and shows none of it.
 
 ## [v0.4.4] — 2026-12-29 — an OpenCode agent runs a server of its own
 

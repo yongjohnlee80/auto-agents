@@ -13,7 +13,9 @@
 ---A spawn adds `--standalone` to this command, or to the roster's own
 ---`cmd`, when the OpenCode it runs takes the flag (OpenCode 2), so the
 ---agent has a server of its own and never OpenCode's shared background
----one (auto-agents.opencode_service).
+---one (auto-agents.opencode_service). A `cmd` must be the program and
+---its words, with nothing before it but `env NAME=value…` or
+---`mise exec … --`: a shell or another launcher is refused.
 ---
 ---OpenCode auto-loads `AGENTS.md` from cwd, so kb/instruct.lua's
 ---existing AGENTS.md write is picked up without extra adapter wiring.
