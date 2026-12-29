@@ -9,7 +9,8 @@
 ---naming what it ran by its first and last words only (shown): the words between are the user's.
 ---A help is kept by the binary, its time, the words it is started with and its `--version` line,
 ---read as the start will run it (the agent's env and folder), since a shim (mise's) picks the CLI by
----both; a failure is never kept. Asked about a flag, it has three answers: takes it, lacks it, or
+---both; a failure is never kept, and a kept help its asker can't use (an empty one, or another
+---program's) is read again at the next start. Asked about a flag, it has three answers: takes it, lacks it, or
 ---unknown, with why.
 ---@module 'auto-agents.cli_probe'
 
@@ -39,14 +40,14 @@ local function find(program, path, cwd)
   return nil
 end
 
----shown is launch as a notice or a log may name it: its first word and its last, with the words
----between left out. Those are the user's own (an environment value given inline, an option's
----value) and may be secret.
+---shown is launch as a notice or a log may name it: its first word, the program, and the file
+---name of its last, the CLI it runs. The words between, and the folders of the last, are the
+---user's own (an environment value given inline, an option's value, a path) and may be secret.
 ---@param launch string[]
 ---@return string
 function M.shown(launch)
-  if #launch <= 2 then return table.concat(launch, " ") end
-  return launch[1] .. " … " .. launch[#launch]
+  if #launch == 1 then return launch[1] end
+  return launch[1] .. " … " .. vim.fs.basename(launch[#launch])
 end
 
 ---run is the output of argv with arg after it, within ms, or nil and why; label is how the why
@@ -71,12 +72,16 @@ end
 ---({ "codex" }), or a launcher through the CLI it runs ({ "env", "FOO=bar", "opencode" }), so the
 ---help read is the one of the CLI the start runs. Each run is given ms (a mise shim runs mise
 ---first).
+---accept, when given, says whether a help is one the asker can use. A kept help it refuses is
+---read again, whoever it was kept for: a CLI that answered nothing once, with exit 0, is not held
+---to that until its binary or version changes.
 ---@param launch string[]
 ---@param env table|nil
 ---@param cwd string
 ---@param ms integer
+---@param accept (fun(help: string): boolean)|nil
 ---@return string|nil, string|nil
-function M.help(launch, env, cwd, ms)
+function M.help(launch, env, cwd, ms, accept)
   local path = (env and env.PATH) or vim.env.PATH or ""
   local bin = find(launch[1], path, cwd)
   if not bin then return nil, ("no %s on PATH"):format(launch[1]) end
@@ -88,7 +93,8 @@ function M.help(launch, env, cwd, ms)
   local key
   if version and vim.trim(version) ~= "" and st then
     key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\0", 2) }, "\0")
-    if _known[key] ~= nil then return _known[key] end
+    local kept = _known[key]
+    if kept ~= nil and (not accept or accept(kept)) then return kept end
   end
   local help, why = run(argv, "--help", env, cwd, ms, label)
   if not help then return nil, why end
