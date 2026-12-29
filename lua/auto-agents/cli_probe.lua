@@ -5,7 +5,8 @@
 ---keeps an agent off it, and the builds before the shared server lack the flag. Their safeguards
 ---(auto-agents.codex_daemon, auto-agents.opencode_service) ask here which build a start will run.
 ---
----The probe reads the CLI's `--help`, or says why it can't (not found, failing, or past its time).
+---The probe reads the CLI's `--help`, or says why it can't (not found, failing, or past its time),
+---naming what it ran by its first and last words only (shown): the words between are the user's.
 ---A help is kept by the binary, its time, the words it is started with and its `--version` line,
 ---read as the start will run it (the agent's env and folder), since a shim (mise's) picks the CLI by
 ---both; a failure is never kept. Asked about a flag, it has three answers: takes it, lacks it, or
@@ -38,11 +39,22 @@ local function find(program, path, cwd)
   return nil
 end
 
----run is the output of argv with arg after it, within ms, or nil and why.
-local function run(argv, arg, env, cwd, ms)
+---shown is launch as a notice or a log may name it: its first word and its last, with the words
+---between left out. Those are the user's own (an environment value given inline, an option's
+---value) and may be secret.
+---@param launch string[]
+---@return string
+function M.shown(launch)
+  if #launch <= 2 then return table.concat(launch, " ") end
+  return launch[1] .. " … " .. launch[#launch]
+end
+
+---run is the output of argv with arg after it, within ms, or nil and why; label is how the why
+---names what was run (shown).
+local function run(argv, arg, env, cwd, ms, label)
   local cmd = vim.list_slice(argv)
   cmd[#cmd + 1] = arg
-  local said = table.concat(cmd, " ")
+  local said = label .. " " .. arg
   local ok, res = pcall(function()
     return vim.system(cmd, { cwd = cwd, env = env, text = true, timeout = ms }):wait()
   end)
@@ -71,13 +83,14 @@ function M.help(launch, env, cwd, ms)
   local argv = { bin }
   vim.list_extend(argv, launch, 2)
   local st = vim.uv.fs_stat(bin)
-  local version = run(argv, "--version", env, cwd, ms)
+  local label = M.shown(launch)
+  local version = run(argv, "--version", env, cwd, ms, label)
   local key
   if version and vim.trim(version) ~= "" and st then
     key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\0", 2) }, "\0")
     if _known[key] ~= nil then return _known[key] end
   end
-  local help, why = run(argv, "--help", env, cwd, ms)
+  local help, why = run(argv, "--help", env, cwd, ms, label)
   if not help then return nil, why end
   if key then _known[key] = help end
   return help

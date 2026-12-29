@@ -25,7 +25,7 @@ SPAWN = "tests/opencode_spawn_spec.lua"
 CODEX = "tests/codex_daemon_spec.lua"
 
 KEY = '    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\\0", 2) }, "\\0")'
-HELP = '  local help, why = run(argv, "--help", env, cwd, ms)\n  if not help then return nil, why end'
+HELP = '  local help, why = run(argv, "--help", env, cwd, ms, label)\n  if not help then return nil, why end'
 SYSTEM = '    return vim.system(cmd, { cwd = cwd, env = env, text = true, timeout = ms }):wait()'
 OWN = '  return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")'
 NAMED = '    if named(a) and not folder(a, cwd) then at[#at + 1] = i end'
@@ -89,8 +89,21 @@ MATRICES = {
          SAYS, '    if false then return {} end'),
         (SERVICE, OS, "a longer word in the line taken for the flag", "[11] a longer word in the line is not the flag: refused",
          '    if t:find("[%s\\"\']" .. vim.pesc(flag) .. "[%s=\\"\']") then return true end', '    if t:find(flag, 1, true) then return true end'),
-        (SERVICE, OS, "a shell's option that takes a word hides its line", "[11] behind a launcher, after the shell's other options: refused",
-         '        j = j + (VALUED[o] and 2 or 1)', '        j = j + 1'),
+        (SERVICE, OS, "a shell's line looked for among its first options only", "[11] after an option of the shell's that takes a word (fish -C): refused",
+         '      for j = i + 1, #cmd do\n        local o = cmd[j]\n        if named(o) then break end',
+         '      for j = i + 1, #cmd do\n        local o = cmd[j]\n        if named(o) or not o:find("^[-+]") then break end'),
+        (SERVICE, OS, "a shell of another family not a shell", "[11] a shell of another family (tcsh -c): refused",
+         '  csh = true, tcsh = true, nu = true,', '  csh = true, nu = true,'),
+        (SERVICE, OS, "-Command not a shell's line", "[11] pwsh's -Command: refused",
+         '        if o == "--command" or o:lower() == "-command" or o:find("^%-%a*c$") then', '        if o == "--command" or o:find("^%-%a*c$") then'),
+        (SERVICE, OS, "a -- before the line taken for the line", "[11] a line after a -- starts as it is",
+         '          if cmd[k] == "--" then k = k + 1 end\n', ''),
+        (SERVICE, OS, "OpenCode's own -c taken for a shell's", "[11] OpenCode's own -c, after a launcher's argument named as a shell is, is no shell's line",
+         '        if named(o) then break end -- from here on', '        if false then break end -- from here on'),
+        (SERVICE, OS, "an environment word that names a shell taken for one", "[11] an environment word that names the user's shell is no shell",
+         '    if SHELLS[vim.fs.basename(a)] and not a:find("=", 1, true) then', '    if SHELLS[vim.fs.basename(a)] then'),
+        (SERVICE, OS, "a refusal shows the words a help was read through", "[14] and the launcher's own words are not in that message either",
+         '    :format(M.FLAG, WHAT, probe.shown(words), M.FLAG)', '    :format(M.FLAG, WHAT, table.concat(words, " "), M.FLAG)'),
         (SERVICE, OS, "--command=line not a shell's line", "[11] fish's --command=line starts as it is",
          '        if vim.startswith(o, "--command=") then return o:sub(#"--command=" + 1) end', '        if false then return "" end'),
         (SERVICE, OS, "a help that mentions opencode taken for OpenCode's", "[12] a wrapper's help that mentions opencode and has a --standalone of its own: refused",
@@ -120,13 +133,15 @@ MATRICES = {
         (SERVICE, P, "kept by the binary alone, not the launcher's words", "[9] and kept by the launcher's words",
          KEY, KEY.replace(', table.concat(launch, "\\0", 2)', '')),
         (SERVICE, P, "a failure kept", "[3] fails, then answering: the flag (the failure wasn't kept)",
-         HELP, '  local help, why = run(argv, "--help", env, cwd, ms)\n  if not help then if key then _known[key] = "" end return nil, why end'),
+         HELP, '  local help, why = run(argv, "--help", env, cwd, ms, label)\n  if not help then if key then _known[key] = "" end return nil, why end'),
         (SERVICE, P, "the agent's env not used", "[4] a profile picking the newer",
          SYSTEM, SYSTEM.replace('env = env, ', '')),
         (SERVICE, P, "unbounded", "[2] help hangs: bounded by the probe's time",
          SYSTEM, SYSTEM.replace(', timeout = ms', '')),
         (SERVICE, P, "the launcher's words not run", "[9] a command behind a launcher is read through it",
          '  vim.list_extend(argv, launch, 2)\n', ''),
+        (SERVICE, P, "a failed read shows the launcher's words", "[14] and the launcher's own words are not in the message: no environment value, no option's value",
+         '  return launch[1] .. " … " .. launch[#launch]', '  return table.concat(launch, " ")'),
         (SERVICE, I, "the command a spawn starts with never asks the OpenCode safeguard", "[8] an opencode slot starts with --standalone after its own arguments",
          '  elseif M._opencode_safeguard(spec) then', '  elseif false then'),
         (SERVICE, I, "every kind guarded as OpenCode", "[6] another kind never",
@@ -162,7 +177,7 @@ MATRICES = {
         (CODEX, CD, "--remote not skipped", "[5] one attached with --remote adds nothing",
          '    if a == M.FLAG or a == "--remote" or vim.startswith(a, "--remote=") then return {} end', '    if a == M.FLAG then return {} end'),
         (CODEX, P, "a failure kept", "[3] fails, then answering: the flag (the failure wasn't kept)",
-         HELP, '  local help, why = run(argv, "--help", env, cwd, ms)\n  if not help then if key then _known[key] = "" end return nil, why end'),
+         HELP, '  local help, why = run(argv, "--help", env, cwd, ms, label)\n  if not help then if key then _known[key] = "" end return nil, why end'),
         (CODEX, P, "kept by the binary alone, not its version", "[4] the newer folder",
          KEY, KEY.replace('vim.trim(version), ', '')),
         (CODEX, P, "the agent's env not used", "[4] a profile picking the newer",

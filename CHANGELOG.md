@@ -24,7 +24,9 @@ All notable changes to `auto-agents.nvim` are documented here.
   `--` when its OpenCode takes the flag: put `--standalone` before the `--`. A `cmd` that hands a
   shell a command line (`bash -lc "opencode"`) is never asked, since a word after that line is the
   shell's and not OpenCode's: say `--standalone` inside the line (`bash -lc "opencode
-  --standalone"`), or the slot does not start. A slot of kind `generic` whose `cmd` runs
+  --standalone"`), or the slot does not start. A refusal names the command it read by its first
+  and last words (`env … opencode`): the words between, an environment value given inline among
+  them, are never shown in a notice or a log. A slot of kind `generic` whose `cmd` runs
   `opencode` is not covered: give it `--standalone` in its `cmd`, or make it kind `opencode`.
   Agents already running keep the server they joined until they are started again;
   `opencode service status` shows a shared server still running, and `opencode service stop` ends
