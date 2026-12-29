@@ -19,8 +19,11 @@
 ---    an argument, and is never read.
 ---  * With no such word the first word is read: a launcher that runs it, or an OpenCode of another
 ---    name.
----  * A command line handed to a shell (`bash -lc opencode`) is never read. A word after the line
----    is the shell's and not OpenCode's, so asking `--version` there would start OpenCode itself.
+---  * A command that starts a shell before any word named opencode (`bash -lc opencode`) is never
+---    read. A word after a shell's line is the shell's and not OpenCode's, so asking `--version`
+---    there would start OpenCode itself. It starts only in one form, the shell handed one line
+---    that is OpenCode's own invocation with the flag in it (`bash -lc 'opencode --standalone'`);
+---    any other use of a shell is refused, and nothing is run to find out.
 ---
 ---A refusal names what was read by its first and last words alone (cli_probe.shown): the words
 ---between are the user's own, an environment value given inline among them.
@@ -43,11 +46,18 @@ M.FLAG = "--standalone"
 
 local WHAT = "which gives an agent a server of its own instead of OpenCode's shared one"
 
--- the shells that take a command line to run after an option ending in c (`sh -c`, `bash -lc`)
+-- the shells. A command that starts one of these before any word named opencode is a shell's
 local SHELLS = {
   sh = true, bash = true, zsh = true, dash = true, ksh = true, mksh = true, ash = true, fish = true,
   csh = true, tcsh = true, nu = true, elvish = true, xonsh = true, pwsh = true, powershell = true,
 }
+-- the option with which a shell is handed one line to run, and the options that may stand before
+-- it: those that change nothing of how the line is read. PowerShell's are words, in any case
+local HANDS = { ["-c"] = true, ["-lc"] = true, ["-ic"] = true, ["-lic"] = true, ["-ilc"] = true, ["--command"] = true }
+local BEFORE = { ["-l"] = true, ["-i"] = true, ["--login"] = true }
+local POWERSHELL = { pwsh = true, powershell = true }
+local PS_HANDS = { ["-c"] = true, ["-command"] = true }
+local PS_BEFORE = { ["-noprofile"] = true, ["-nologo"] = true, ["-noninteractive"] = true }
 
 ---named is whether a's file name is opencode. A NAME=value is no program, whatever its value
 ---names (DEMO=/opt/opencode).
@@ -63,121 +73,6 @@ local function own(a)
   return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")
 end
 
----hands is whether o, an option of the shell named shell, is followed by the command line that
----shell runs. A POSIX shell's options are letters in a cluster, c among them wherever it stands
----(-c, -lc, -cx), or --command. PowerShell's are words, and it takes any beginning of -Command
----(-c, -com), in any case.
----@param shell string
----@param o string
----@return boolean
-local function hands(shell, o)
-  if shell == "pwsh" or shell == "powershell" then
-    local l = o:lower()
-    return #l >= 2 and ("-command"):sub(1, #l) == l
-  end
-  return o == "--command" or o:find("^%-%l*c%l*$") ~= nil
-end
-
----line is the command line cmd hands a shell to run, or nil when cmd's own words are the command:
----a shell before any word named opencode, and after it, wherever it stands, the option that hands
----it a line (hands), then the line, past a -- before it. No shell's other options are
----read, so none can hide the line: a shell given a script file and a -c of that script's own is
----taken for one too, and refused or started by what that word says. A word named opencode ends
----the search: the words after it are OpenCode's (`--continue, -c`).
----@param cmd string[]
----@return string|nil
-local function line(cmd)
-  for i, a in ipairs(cmd) do
-    if named(a) then return nil end
-    local shell = vim.fs.basename(a)
-    if SHELLS[shell] and not a:find("=", 1, true) then -- SHELL=/bin/bash names none
-      for j = i + 1, #cmd do
-        local o = cmd[j]
-        if named(o) then break end -- from here on the words are OpenCode's (its own -c among them)
-        if vim.startswith(o, "--command=") then return o:sub(#"--command=" + 1) end
-        if hands(shell, o) then
-          local k = j + 1
-          if cmd[k] == "--" then k = k + 1 end
-          return cmd[k] or ""
-        end
-      end
-    end
-  end
-  return nil
-end
-
----commands is the simple commands of text, a command line a shell reads, each as its words with
----quotes and escapes taken out, as a POSIX shell splits them: a ; & | a newline or a parenthesis
----outside quotes ends a command, and a # at a word's start ends the line (a comment). Nothing is
----expanded. Another shell's own syntax is read by the same rules: what they miss is refused.
----@param text string
----@return string[][]
-local function commands(text)
-  local out, words, word = {}, {}, nil
-  local function endword()
-    if word ~= nil then words[#words + 1] = word end
-    word = nil
-  end
-  local function endcommand()
-    endword()
-    if #words > 0 then out[#out + 1] = words end
-    words = {}
-  end
-  local i, n = 1, #text
-  while i <= n do
-    local c = text:sub(i, i)
-    if c == " " or c == "\t" then
-      endword()
-    elseif c == "\n" or c == ";" or c == "|" or c == "&" or c == "(" or c == ")" then
-      endcommand()
-    elseif c == "#" and word == nil then
-      break
-    elseif c == "'" then
-      local j = text:find("'", i + 1, true) or (n + 1)
-      word = (word or "") .. text:sub(i + 1, j - 1)
-      i = j
-    elseif c == '"' then
-      word = word or ""
-      i = i + 1
-      while i <= n and text:sub(i, i) ~= '"' do
-        if text:sub(i, i) == "\\" and i < n then i = i + 1 end
-        word = word .. text:sub(i, i)
-        i = i + 1
-      end
-    elseif c == "\\" then
-      i = i + 1
-      word = (word or "") .. text:sub(i, i)
-    else
-      word = (word or "") .. c
-    end
-    i = i + 1
-  end
-  endcommand()
-  return out
-end
-
----says is whether text, a command line a shell reads, runs its OpenCode off the shared server by
----its own words: one of its simple commands has a word named opencode and, among that command's
----words after it and before a bare --, --standalone or --server. A flag in a comment, in another
----command of the line, or before the word named opencode, is not OpenCode's.
----@param text string
----@return boolean
-local function says(text)
-  for _, words in ipairs(commands(text)) do
-    local at
-    for i, w in ipairs(words) do
-      if not at then
-        if named(w) then at = i end
-      elseif w == "--" then
-        break
-      elseif own(w) then
-        return true
-      end
-    end
-  end
-  return false
-end
-
 ---folder is whether a is a path to a directory, seen from cwd.
 ---@param a string
 ---@param cwd string
@@ -185,6 +80,81 @@ end
 local function folder(a, cwd)
   if not a:find("/", 1, true) then return false end
   return vim.fn.isdirectory(a:sub(1, 1) == "/" and a or vim.fs.joinpath(cwd, a)) == 1
+end
+
+---shell is where cmd starts a shell: the index of its first word named as one, before any word
+---named opencode, or nil when it starts none. A NAME=value names none (SHELL=/bin/bash), and a
+---folder of that name is an argument.
+---@param cmd string[]
+---@param cwd string
+---@return integer|nil
+local function shell(cmd, cwd)
+  for i, a in ipairs(cmd) do
+    if named(a) then return nil end
+    if SHELLS[vim.fs.basename(a)] and not a:find("=", 1, true) and not folder(a, cwd) then return i end
+  end
+  return nil
+end
+
+---line is the one line cmd hands the shell at index i to run, when cmd is that and nothing more:
+---the shell, any of the few options that change no reading of the line, one option that hands it
+---the line, and the line as cmd's last word. nil for any other use of a shell: another option, a
+---script file, a word after the line (which the shell takes, not the line's command).
+---@param cmd string[]
+---@param i integer
+---@return string|nil
+local function line(cmd, i)
+  local ps = POWERSHELL[vim.fs.basename(cmd[i])] == true
+  local function is(set, pset, o) return o ~= nil and (ps and pset[o:lower()] or not ps and set[o]) == true end
+  local j = i + 1
+  while is(BEFORE, PS_BEFORE, cmd[j]) do j = j + 1 end
+  if not is(HANDS, PS_HANDS, cmd[j]) then return nil end
+  if #cmd ~= j + 1 then return nil end
+  return cmd[j + 1]
+end
+
+---words is text's words as a shell splits a line that has nothing in it but words: at blanks,
+---with '…' and "…" each holding one piece of a word.
+---@param text string
+---@return string[]
+local function words(text)
+  local out, word = {}, nil
+  local i, n = 1, #text
+  while i <= n do
+    local c = text:sub(i, i)
+    if c == " " or c == "\t" then
+      if word ~= nil then out[#out + 1] = word end
+      word = nil
+    elseif c == "'" or c == '"' then
+      local j = text:find(c, i + 1, true) or (n + 1)
+      word = (word or "") .. text:sub(i + 1, j - 1)
+      i = j
+    else
+      word = (word or "") .. c
+    end
+    i = i + 1
+  end
+  if word ~= nil then out[#out + 1] = word end
+  return out
+end
+
+---literal is whether text, the line a shell is handed, is OpenCode's own invocation and keeps it
+---off the shared server: nothing in it that a shell expands, redirects, joins, escapes or takes
+---for a comment, so it is one command and its words; opencode its first word, or its first after
+---exec; and --standalone or --server among the words after it, before a bare --. A line a shell
+---could read another way is not one: the flag in it might not be OpenCode's.
+---@param text string
+---@return boolean
+local function literal(text)
+  if text:find("[;&|()<>$`#!*?%[%]{}~\\\n\r]") then return false end
+  local w = words(text)
+  local at = w[1] == "exec" and 2 or 1
+  if not w[at] or not named(w[at]) then return false end
+  for k = at + 1, #w do
+    if w[k] == "--" then return false end
+    if own(w[k]) then return true end
+  end
+  return false
 end
 
 ---reads is which OpenCode help is the help of: "takes" (a line of its own names the flag),
@@ -220,17 +190,18 @@ end
 ---added (the start is then refused). A command whose own words already say --standalone, or name
 ---its server with --server, adds nothing, and nothing is run. A command that ends its options
 ---with -- can't take the flag after it: with an OpenCode that takes the flag, it is refused. A
----command line handed to a shell says the flag inside that line, or is refused.
+---command that starts a shell is the one form literal takes, or is refused, with nothing run.
 ---@param cmd string[]
 ---@param env table|nil
 ---@param cwd string
 ---@return string[]|nil, string|nil
 function M.argv(cmd, env, cwd)
-  local script = line(cmd)
-  if script then
-    if says(script) then return {} end
-    return nil, ("its command hands a shell the line to run, and a word after that line would not reach OpenCode: put %s, %s, after opencode inside the line")
-      :format(M.FLAG, WHAT)
+  local at_shell = shell(cmd, cwd)
+  if at_shell then
+    local text = line(cmd, at_shell)
+    if text and literal(text) then return {} end
+    return nil, ("its command starts a shell, which can't be asked what its OpenCode takes, and a word added after its line would not reach OpenCode: give the command as opencode and its own words, with no shell, or as the shell, -c and one line that is only opencode and its words with %s among them (`bash -lc 'opencode %s'`); %s is what %s")
+      :format(M.FLAG, M.FLAG, M.FLAG, WHAT:gsub("^which ", ""))
   end
   -- where the words named opencode stand
   local at = {}

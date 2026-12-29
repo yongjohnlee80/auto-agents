@@ -26,9 +26,9 @@
 --  [10] a command that ends its options with -- can't take the flag after it: refused with an
 --       OpenCode that takes the flag, started as it is with one before it; a launcher's own -- is
 --       not OpenCode's
---  [11] a command line handed to a shell (`bash -lc opencode`) is never read, so nothing is run: it
---       says the flag inside the line, or is refused; a word after the line is the shell's; no
---       option of the shell's hides the line, and OpenCode's own -c is no shell's
+--  [11] a command that starts a shell is never read, and nothing is run to judge it: it starts in
+--       one form alone, the shell handed one line that is OpenCode's own invocation with the flag
+--       (`bash -lc 'opencode --standalone'`); any other line, option or word is refused
 --  [12] a help is OpenCode's own only by its command's line: a wrapper's help that mentions
 --       opencode is refused, never taken for an OpenCode before the flag; the flag counts as a line
 --       of its own, not in a sentence
@@ -335,70 +335,88 @@ do
     vim.deep_equal(f, { "--standalone" }), vim.inspect(f))
 end
 
--- [11] a command line handed to a shell
+-- [11] a command that starts a shell
 do
   local mark = vim.fn.tempname()
   local ran = "echo \"$0 $*\" >> '" .. mark .. "'\n"
-  -- a shell and an OpenCode that each leave a mark when run at all
-  local dir = put(put(put(script(ran .. plays(NEWER)), "bash", ran), "sh", ran), "fish", ran)
-  put(put(dir, "tcsh", ran), "pwsh", ran)
+  -- shells, a launcher and an OpenCode that each leave a mark when run at all
+  local dir = script(ran .. plays(NEWER))
+  for _, name in ipairs({ "bash", "sh", "fish", "tcsh", "pwsh", "env" }) do put(dir, name, ran) end
+  -- and every process started is counted, whatever it is
+  local system, started = vim.system, 0
+  vim.system = function(...)
+    started = started + 1
+    return system(...)
+  end
   local function refused(name, cmd)
     local a, why = os_.argv(cmd, { PATH = dir }, folder())
-    ok("[11] " .. name .. ": refused, saying to put the flag inside the line", a == nil and type(why) == "string"
-      and why:find("after opencode inside the line", 1, true) ~= nil and why:find("--standalone", 1, true) ~= nil,
+    ok("[11] " .. name .. ": refused, saying how a shell may be used", a == nil and type(why) == "string"
+      and why:find("with no shell", 1, true) ~= nil and why:find("bash -lc 'opencode --standalone'", 1, true) ~= nil,
       vim.inspect({ a, why }))
   end
-  refused("a shell's command line (bash -lc opencode)", { "bash", "-lc", "opencode" })
-  refused("a --standalone after the line is the shell's word", { "bash", "-lc", "opencode", "--standalone" })
+  -- the line lacks the flag, or is not OpenCode's own invocation
+  refused("a shell's line with no flag (bash -lc opencode)", { "bash", "-lc", "opencode" })
   refused("a line with a model and no flag", { "sh", "-c", "opencode --model provider/model" })
-  refused("behind a launcher, after the shell's other options",
-    { "env", "FOO=bar", "bash", "--login", "-o", "pipefail", "-c", "opencode" })
   refused("a longer word in the line is not the flag", { dir .. "/bash", "-ic", "opencode --standalone-ish" })
-  refused("after an option of the shell's that takes a word (fish -C)", { "fish", "-C", "set -x A 1", "-c", "opencode" })
-  refused("a shell of another family (tcsh -c)", { "tcsh", "-c", "opencode" })
-  refused("pwsh's -Command", { "pwsh", "-NoProfile", "-Command", "opencode" })
-  refused("a -- before the line", { "sh", "-c", "--", "opencode" })
-  refused("a -c that is not its cluster's last letter (bash -cx)", { "bash", "-cx", "opencode" })
   refused("a flag in the line's comment", { "bash", "-c", "opencode # --standalone" })
   refused("a flag that is another command's", { "sh", "-c", "opencode && echo --standalone" })
+  refused("a command before OpenCode's that names it and the flag", { "bash", "-c", "echo opencode --standalone && exec opencode" })
+  refused("a flag that is a redirection's file", { "bash", "-c", "opencode > --standalone" })
   refused("a flag before the word named opencode", { "bash", "-c", "echo --standalone opencode" })
   refused("a flag after OpenCode's own --", { "bash", "-c", "opencode -- --standalone" })
+  refused("a variable before OpenCode in the line", { "bash", "-c", "FOO=1 opencode --standalone" })
+  refused("a second command, even one that only changes folder", { "bash", "-lc", "cd /srv && exec opencode --standalone" })
+  refused("an expansion in the line", { "bash", "-c", "opencode --model $MODEL --standalone" })
+  refused("an escape in the line", { "bash", "-c", "opencode \\--standalone" })
+  -- the shell is not handed one line and nothing more
+  refused("a --standalone after the line is the shell's word", { "bash", "-lc", "opencode", "--standalone" })
+  refused("a word after a good line", { "bash", "-lc", "opencode --standalone", "extra" })
+  refused("an option that is none of the few (bash -Ec), even with a good line", { "bash", "-Ec", "opencode --standalone" })
+  refused("an option before -c that changes how the line is read (bash -x -c)", { "bash", "-x", "-c", "opencode --standalone" })
+  refused("-c inside another cluster (bash -cx)", { "bash", "-cx", "opencode --standalone" })
+  refused("an option that takes a word (bash -o pipefail -c)", { "env", "FOO=bar", "bash", "-o", "pipefail", "-c", "opencode --standalone" })
+  refused("fish's -C before -c", { "fish", "-C", "set -x A 1", "-c", "opencode --standalone" })
+  refused("a -- before the line", { "sh", "-c", "--", "opencode --standalone" })
+  refused("a line given as --command=line", { "fish", "--command=opencode --standalone" })
+  refused("PowerShell's -CommandWithArgs", { "pwsh", "-NonInteractive", "-CommandWithArgs", "opencode --standalone" })
+  refused("PowerShell's -cwa", { "pwsh", "-cwa", "opencode --standalone" })
+  refused("PowerShell's -Command with a line that lacks the flag", { "pwsh", "-NoProfile", "-Command", "opencode" })
+  refused("a shell given a script file", { "bash", "start-opencode.sh" })
+  refused("a shell of another family, its line without the flag", { "tcsh", "-c", "opencode" })
+  refused("a launcher's argument named as a shell is", { "env", "sh", "opencode", "-c" })
   for name, cmd in pairs({
     ["a line that says --standalone"] = { "bash", "-lc", "opencode --standalone" },
-    ["a line that names its server"] = { "sh", "-c", "exec opencode --server=http://localhost:4096 --model provider/model" },
-    ["fish's --command=line"] = { "fish", "--command=opencode --model provider/model --standalone" },
-    ["a quoted flag in the line"] = { "bash", "-c", "opencode '--standalone'" },
-    ["a line after a --"] = { "sh", "-c", "--", "opencode --standalone" },
-    ["pwsh's -command after an option with a c in it"] = { "pwsh", "-noninteractive", "-command", "opencode --standalone" },
-    ["pwsh's -com, a beginning of -Command"] = { "pwsh", "-NoProfile", "-Com", "opencode --standalone" },
-    ["a line of two commands whose OpenCode says it"] = { "bash", "-lc", "cd /srv && exec opencode --model provider/model --standalone" },
-    ["a line with an operator and a # inside quotes"] = { "bash", "-c", "opencode --prompt 'a; b # c' \"d | e\" --standalone" },
+    ["a line that names its server, after exec"] = { "sh", "-c", "exec opencode --server=http://localhost:4096 --model provider/model" },
+    ["a quoted flag and a quoted word in the line"] = { "bash", "-c", "opencode --model 'provider/a model' \"--standalone\"" },
+    ["a login and interactive shell, each its own option"] = { "bash", "-l", "-i", "-c", "opencode --standalone" },
+    ["fish's --command and the line"] = { "fish", "--command", "opencode --model provider/model --standalone" },
+    ["a shell of another family"] = { "tcsh", "-c", "opencode --standalone" },
+    ["behind a launcher"] = { "env", "FOO=bar", "bash", "-lc", "opencode --standalone" },
+    ["PowerShell's -Command after -NoProfile and -noninteractive"] = { "pwsh", "-NoProfile", "-noninteractive", "-Command", "opencode --standalone" },
+    ["PowerShell's -c"] = { "pwsh", "-c", "opencode --standalone" },
+    ["a path to the OpenCode in the line"] = { "bash", "-lc", "/opt/oc/opencode --standalone" },
   }) do
     local a = os_.argv(cmd, { PATH = dir }, folder())
     ok("[11] " .. name .. " starts as it is", vim.deep_equal(a, {}), vim.inspect(a))
   end
-  ok("[11] and none of them ran the shell or its OpenCode", vim.uv.fs_stat(mark) == nil,
-    vim.uv.fs_stat(mark) and table.concat(vim.fn.readfile(mark), " | "))
-  -- a shell given a script file is handed no line: it is read as any launcher is
-  local sh = put(opencode(NEWER), "bash",
-    "case \"$1\" in --version) echo 'GNU bash, version 5.3';; --help) echo 'Usage: bash [option] ... [file]';; esac\n")
-  local b, bwhy = os_.argv({ "bash", "start-opencode.sh" }, { PATH = sh }, folder())
-  ok("[11] a shell running a script file is read as a launcher, and refused for its own help",
-    b == nil and type(bwhy) == "string" and bwhy:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ b, bwhy }))
+  vim.system = system
+  ok("[11] and none of them started a process: no shell, no launcher, no OpenCode", started == 0 and vim.uv.fs_stat(mark) == nil,
+    vim.inspect({ started = started, ran = vim.uv.fs_stat(mark) and vim.fn.readfile(mark) }))
+
+  -- what is no shell's command
   local c = os_.argv({ "opencode", "--prompt", "run it", "bash", "-c", "ls" }, { PATH = opencode(NEWER) }, folder())
-  ok("[11] a shell among OpenCode's own words is no shell's line", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
-  -- OpenCode's own -c (--continue) behind a launcher that is told the user's shell
+  ok("[11] a shell among OpenCode's own words is no shell's command", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
   local ENVS = "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; *) break;; esac; done\n"
     .. "p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
-  -- pin: a launcher with a -c of its own (`pin -c N COMMAND`), and one given a folder first
+  -- pin: a launcher with a -c of its own (`pin -c N COMMAND`); go-in: one given a folder first
   local launchers = put(put(put(opencode(NEWER), "env", ENVS), "pin", "[ \"$1\" = -c ] && shift 2\np=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"),
     "go-in", "shift; p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n")
   local d = os_.argv({ "env", "SHELL=/bin/bash", "pin", "-c", "0", "opencode" }, { PATH = launchers }, folder())
-  ok("[11] an environment word that names the user's shell is no shell: a launcher's own -c after it is no line",
-    vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
-  local e = os_.argv({ "go-in", "sh", "opencode", "-c" }, { PATH = launchers }, folder())
-  ok("[11] OpenCode's own -c, after a launcher's argument named as a shell is, is no shell's line",
-    vim.deep_equal(e, { "--standalone" }), vim.inspect(e))
+  ok("[11] an environment word that names the user's shell is no shell", vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
+  local shdir = vim.fn.tempname() .. "/sh"
+  vim.fn.mkdir(shdir, "p")
+  local e = os_.argv({ "go-in", shdir, "opencode" }, { PATH = launchers }, folder())
+  ok("[11] a folder named as a shell is, before the command, is an argument", vim.deep_equal(e, { "--standalone" }), vim.inspect(e))
 end
 
 -- [12] a help is OpenCode's own only by its command's line

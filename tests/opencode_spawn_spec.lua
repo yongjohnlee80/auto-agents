@@ -19,6 +19,9 @@
 --   [7] one start per slot at a time, to its end: a second focus of the slot while its start is
 --       still under way (after its registration) starts nothing, and ends and forgets nothing
 --   [8] a start that raises frees the slot: its next start goes through
+--   [9] a slot whose command starts a shell: refused as any refusal is, with the shell never run,
+--       unless it is the one form that says the flag in its line, which reaches the terminal as
+--       it was written
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -91,6 +94,9 @@ put(bin, "env", "case \"$1\" in --version) echo 'env (GNU coreutils) 9.12'; exit
   .. "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; *) break;; esac; done\n"
   .. "p=\"$1\"; shift; [ -x \"${0%/*}/$p\" ] && exec \"${0%/*}/$p\" \"$@\"; exec \"$p\" \"$@\"\n")
 put(broken, "opencode", "exit 1\n")
+-- a shell that leaves a mark when run at all (no other shell of this name is used here)
+local shell_ran = work .. "/shell-ran"
+put(bin, "tcsh", "echo ran >> '" .. shell_ran .. "'\n")
 put(older, "opencode", plays(OLDER))
 vim.env.PATH = bin .. ":" .. (vim.env.PATH or "")
 
@@ -127,7 +133,7 @@ vim.notify = function(msg, level) notices[#notices + 1] = { msg = tostring(msg),
 
 local aa = require("auto-agents")
 local setup_ok, setup_err = pcall(aa.setup, {
-  panel = { side = "right", min_width = 50, max_width = 120, editor_floor = 30, percentage = 0.30, slot_count = 7 },
+  panel = { side = "right", min_width = 50, max_width = 120, editor_floor = 30, percentage = 0.30, slot_count = 9 },
   agents = { bootstrap = {} },
   kb = {},
   term = { enabled = false },
@@ -146,10 +152,12 @@ aa.state.config.agents.bootstrap = {
   { slot = 5, name = "five", kind = "opencode", cmd = { broken .. "/opencode", "--model", "provider/model" } },
   { slot = 6, name = "six", kind = "opencode" },
   { slot = 7, name = "seven", kind = "opencode" },
+  { slot = 8, name = "eight", kind = "opencode", cmd = { "tcsh", "-Ec", "opencode" } },
+  { slot = 9, name = "nine", kind = "opencode", cmd = { "tcsh", "-c", "opencode --model provider/model --standalone" } },
 }
-aa.state.config.panel.slot_count = 7
+aa.state.config.panel.slot_count = 9
 aa.sync_slot_count()
-ok("the roster names this spec's seven slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("seven") == 7,
+ok("the roster names this spec's nine slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("nine") == 9,
   vim.inspect(aa.state.config.agents.bootstrap))
 
 -- the crew's daemon: a session that answers, and keeps what it was asked
@@ -351,6 +359,32 @@ do
   local cmd = launched[#launched] and launched[#launched].cmd
   ok("[8] and its next start goes through, with the flag",
     #launched == l0 + 1 and aa.state.slot_terminals[7] ~= nil and flags(cmd) == 1 and cmd[#cmd] == "--standalone", seen())
+end
+
+-- [9] a slot whose command starts a shell
+do
+  local l0, m0, f0, e0, before = #launched, #minted, #forgotten, #exits(), #notices
+  focus(8)
+  ok("[9] a shell's command that is not the one form: nothing reaches the terminal, and the slot has none",
+    #launched == l0 and aa.state.slot_terminals[8] == nil, seen())
+  local mine = minted[#minted]
+  ok("[9] the token minted for it is forgotten, and its crew session ends start_failed",
+    #minted == m0 + 1 and #forgotten == f0 + 1 and forgotten[#forgotten].token == mine.token
+      and #exits() == e0 + 1 and exits()[#exits()].params[5] == "start_failed",
+    vim.inspect({ minted = #minted - m0, forgotten = forgotten, exits = exits() }))
+  local errors = {}
+  for i = before + 1, #notices do
+    if notices[i].level == vim.log.levels.ERROR then errors[#errors + 1] = notices[i].msg end
+  end
+  ok("[9] one error names the agent, the flag and how a shell may be used",
+    #errors == 1 and errors[1]:find("eight did not start", 1, true) ~= nil and errors[1]:find("--standalone", 1, true) ~= nil
+      and errors[1]:find("with no shell", 1, true) ~= nil, vim.inspect(errors))
+  ok("[9] and the shell was never run to find out", vim.uv.fs_stat(shell_ran) == nil)
+  focus(9)
+  local cmd = launched[#launched] and launched[#launched].cmd
+  ok("[9] the one form, a shell handed a line that is opencode with the flag, reaches the terminal as it was written",
+    #launched == l0 + 1 and vim.deep_equal(cmd, { "tcsh", "-c", "opencode --model provider/model --standalone" }), seen())
+  ok("[9] and its shell was not run to find out either", vim.uv.fs_stat(shell_ran) == nil)
 end
 
 vim.fn.delete(work, "rf")

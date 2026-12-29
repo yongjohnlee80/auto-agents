@@ -4,19 +4,24 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
-## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a refused help is read again, a shell's line is read as its commands
+## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a refused help is read again, a shell starts in one form alone
 
 - **A help the OpenCode safeguard refuses is never kept.** A CLI's help was kept by its binary, its
   time, its version and the words it starts with, whatever it said. An OpenCode that once answered
   `--help` with nothing, or a wrapper's own text, and exit 0, was then refused from the kept copy
   on every start until its binary or version changed or Neovim restarted. A help its asker can't
   use is now read again at the next start, whoever it was kept for.
-- **A shell's command line is read as its commands.** `--standalone` in a shell's line counted
-  wherever it stood: in a comment (`opencode # --standalone`), or as another command's word
-  (`opencode && echo --standalone`). It now counts only among the words after the word named
-  `opencode` in the same simple command, before a bare `--`. And the line is found when `c` is not
-  the last letter of the shell's option (`bash -cx`), and by PowerShell's own rule for `pwsh`
-  (`-c`, `-Command`, any beginning of it).
+- **A `cmd` that starts a shell starts in one form alone.** A shell's line was searched for
+  `--standalone`, which counted in a comment (`opencode # --standalone`), as another command's
+  word (`opencode && echo --standalone`) or as a redirection's file; and the line was looked for
+  by the shape of the shell's option, so `bash -Ec opencode` or PowerShell's `-CommandWithArgs`
+  was probed as a command, which started a bare OpenCode. Now a `cmd` with a shell before any word
+  named `opencode` is never probed, and starts only as the shell, `-c` (alone, or with `l` and
+  `i`; `--command`; PowerShell's `-c` or `-Command`, after `-NoProfile`, `-NoLogo` or
+  `-NonInteractive`), and one line as its last word that is OpenCode's own invocation: `opencode`
+  first, or after `exec`, with `--standalone` or `--server` among its words, and nothing a shell
+  expands, redirects, joins or escapes (`bash -lc 'opencode --standalone'`). Any other use of a
+  shell does not start, and says to give the command without one.
 - **A refusal shows less.** What was read is named by its program and the file name of its last
   word (`env … opencode`), whatever stood between and whatever folders led to it. A `NAME=value`
   whose value ends in `opencode` is no longer taken for the program, so it is neither read nor
