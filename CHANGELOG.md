@@ -4,6 +4,26 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a refused help is read again, a shell's line is read as its commands
+
+- **A help the OpenCode safeguard refuses is never kept.** A CLI's help was kept by its binary, its
+  time, its version and the words it starts with, whatever it said. An OpenCode that once answered
+  `--help` with nothing, or a wrapper's own text, and exit 0, was then refused from the kept copy
+  on every start until its binary or version changed or Neovim restarted. A help its asker can't
+  use is now read again at the next start, whoever it was kept for.
+- **A shell's command line is read as its commands.** `--standalone` in a shell's line counted
+  wherever it stood: in a comment (`opencode # --standalone`), or as another command's word
+  (`opencode && echo --standalone`). It now counts only among the words after the word named
+  `opencode` in the same simple command, before a bare `--`. And the line is found when `c` is not
+  the last letter of the shell's option (`bash -cx`), and by PowerShell's own rule for `pwsh`
+  (`-c`, `-Command`, any beginning of it).
+- **A refusal shows less.** What was read is named by its program and the file name of its last
+  word (`env … opencode`), whatever stood between and whatever folders led to it. A `NAME=value`
+  whose value ends in `opencode` is no longer taken for the program, so it is neither read nor
+  shown.
+
+## [v0.4.4] — 2026-12-29 — an OpenCode agent runs a server of its own
+
 - **OpenCode: every agent runs a server of its own.** From OpenCode 2 a plain `opencode` is a client
   of one background server for the user (`opencode serve --service`), started by whichever OpenCode
   came first and kept with that one's environment. An agent's tools, MCP servers and plugins run in

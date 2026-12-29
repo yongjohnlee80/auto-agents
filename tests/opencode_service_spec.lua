@@ -37,6 +37,9 @@
 --       flag counts wherever it stands; after opencode itself every word is its own
 --  [14] a refusal names what was read by its first and last words: an environment value given
 --       inline and an option's value are never in the message
+--  [15] a help that isn't OpenCode's is never kept: once the same OpenCode, of the same version,
+--       answers with its own help, the next start reads it; and a help another asker kept is read
+--       again for one that can't use it
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -355,12 +358,21 @@ do
   refused("a shell of another family (tcsh -c)", { "tcsh", "-c", "opencode" })
   refused("pwsh's -Command", { "pwsh", "-NoProfile", "-Command", "opencode" })
   refused("a -- before the line", { "sh", "-c", "--", "opencode" })
+  refused("a -c that is not its cluster's last letter (bash -cx)", { "bash", "-cx", "opencode" })
+  refused("a flag in the line's comment", { "bash", "-c", "opencode # --standalone" })
+  refused("a flag that is another command's", { "sh", "-c", "opencode && echo --standalone" })
+  refused("a flag before the word named opencode", { "bash", "-c", "echo --standalone opencode" })
+  refused("a flag after OpenCode's own --", { "bash", "-c", "opencode -- --standalone" })
   for name, cmd in pairs({
     ["a line that says --standalone"] = { "bash", "-lc", "opencode --standalone" },
     ["a line that names its server"] = { "sh", "-c", "exec opencode --server=http://localhost:4096 --model provider/model" },
     ["fish's --command=line"] = { "fish", "--command=opencode --model provider/model --standalone" },
     ["a quoted flag in the line"] = { "bash", "-c", "opencode '--standalone'" },
     ["a line after a --"] = { "sh", "-c", "--", "opencode --standalone" },
+    ["pwsh's -command after an option with a c in it"] = { "pwsh", "-noninteractive", "-command", "opencode --standalone" },
+    ["pwsh's -com, a beginning of -Command"] = { "pwsh", "-NoProfile", "-Com", "opencode --standalone" },
+    ["a line of two commands whose OpenCode says it"] = { "bash", "-lc", "cd /srv && exec opencode --model provider/model --standalone" },
+    ["a line with an operator and a # inside quotes"] = { "bash", "-c", "opencode --prompt 'a; b # c' \"d | e\" --standalone" },
   }) do
     local a = os_.argv(cmd, { PATH = dir }, folder())
     ok("[11] " .. name .. " starts as it is", vim.deep_equal(a, {}), vim.inspect(a))
@@ -482,7 +494,7 @@ do
   local SECRET, KEY = "s3cr3t-value", "k3y-value"
   -- a launcher that passes everything on, to an OpenCode whose help fails
   local PASS = "while [ $# -gt 0 ]; do case \"$1\" in *=*) export \"$1\"; shift;; --key) shift 2;; *) break;; esac; done\n"
-    .. "p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
+    .. "p=\"$1\"; shift; case \"$p\" in /*) exec \"$p\" \"$@\";; *) exec \"${0%/*}/$p\" \"$@\";; esac\n"
   local failing = put(script("[ \"$1\" = --version ] && echo 'opencode v2.0.0' && exit 0\nexit 3\n"), "env", PASS)
   local a, why = os_.argv({ "env", "API_TOKEN=" .. SECRET, "--key", KEY, "opencode", "--model", "provider/model" },
     { PATH = failing }, folder())
@@ -501,8 +513,53 @@ do
     type(bwhy) == "string" and bwhy:find(SECRET, 1, true) == nil and bwhy:find(KEY, 1, true) == nil
       and bwhy:find("API_TOKEN", 1, true) == nil, tostring(bwhy))
   local c, cwhy = os_.argv({ "env", "opencode" }, { PATH = foreign }, folder())
-  ok("[14] two words are named whole", c == nil and type(cwhy) == "string"
-    and cwhy:find("`env opencode --help`", 1, true) ~= nil, tostring(cwhy))
+  ok("[14] two words are named the same way", c == nil and type(cwhy) == "string"
+    and cwhy:find("`env … opencode --help`", 1, true) ~= nil, tostring(cwhy))
+  -- an assignment whose value ends in opencode is no program: it is passed over, and never shown
+  local d, dwhy = os_.argv({ "env", "DEMO=/demo-marker/opencode", "opencode" }, { PATH = failing }, folder())
+  ok("[14] an assignment whose value names opencode is no candidate: the OpenCode after it is the one read",
+    d == nil and type(dwhy) == "string" and dwhy:find("env … opencode --help: exit 3", 1, true) ~= nil, tostring(dwhy))
+  ok("[14] and neither its name nor its value is in the message",
+    type(dwhy) == "string" and dwhy:find("demo-marker", 1, true) == nil and dwhy:find("DEMO", 1, true) == nil, tostring(dwhy))
+  -- a path's folders are the user's too: the CLI is named by its file name
+  local hidden = put(vim.fn.tempname() .. "-private-folder", "opencode", "[ \"$1\" = --version ] && echo 'opencode v2.0.0' && exit 0\nexit 3\n")
+  local e, ewhy = os_.argv({ "env", hidden .. "/opencode", "--model", "provider/model" }, { PATH = failing }, folder())
+  ok("[14] a path to the OpenCode is named by its file name, not its folders",
+    e == nil and type(ewhy) == "string" and ewhy:find("env … opencode --help: exit 3", 1, true) ~= nil
+      and ewhy:find("private-folder", 1, true) == nil, tostring(ewhy))
+end
+
+-- [15] a help that isn't OpenCode's is never kept
+do
+  -- one --version line throughout; while the folder holds `odd`, --help exits 0 with what odd says
+  local function wavering(odd)
+    local dir = script("case \"$1\" in --version) echo 'opencode v2.0.0';; --help) if [ -f \"${0%/*}/odd\" ]; then "
+      .. odd .. "; else printf '%s\\n' " .. said(NEWER) .. "; fi;; esac\nexit 0\n")
+    local f = assert(io.open(dir .. "/odd", "w")); f:close()
+    return dir
+  end
+  for name, odd in pairs({ ["an empty help"] = "true", ["another program's help"] = "echo 'Usage: wrapper [ARGS]'" }) do
+    local dir, cwd = wavering(odd), folder()
+    local a, why = argv(dir, cwd)
+    ok("[15] " .. name .. " with exit 0: refused as no OpenCode's", a == nil and type(why) == "string"
+      and why:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ a, why }))
+    os.remove(dir .. "/odd")
+    local b = argv(dir, cwd)
+    ok("[15] " .. name .. ", then its own help at the same version: the flag (the refused help wasn't kept)",
+      vim.deep_equal(b, { "--standalone" }), vim.inspect(b))
+    local c = argv(dir, cwd)
+    ok("[15] " .. name .. ": and the help it accepted is kept", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
+  end
+  -- kept for an asker that takes any help (the Codex safeguard), then asked as an OpenCode
+  local cd = require("auto-agents.codex_daemon")
+  cd.TIMEOUT_MS = 300
+  local dir, cwd = wavering("true"), folder()
+  local first = cd.argv({ dir .. "/opencode" }, { PATH = dir }, cwd)
+  ok("[15] the Codex safeguard takes an empty help as a CLI without its flag", vim.deep_equal(first, {}), vim.inspect(first))
+  os.remove(dir .. "/odd")
+  local d = os_.argv({ dir .. "/opencode" }, { PATH = dir }, cwd)
+  ok("[15] the same binary asked as an OpenCode is read again, not answered from that kept help",
+    vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
 end
 
 io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))
