@@ -85,7 +85,8 @@ do
       and why:find("--no-daemon", 1, true) ~= nil and why:find("start AutoDoc", 1, true) ~= nil, tostring(why))
     ok("[2] " .. name .. ": bounded by the probe's time", ms < 3000, ms)
     if name == "help hangs" then
-      ok("[2] the hang was a hang (at least the probe's time), not a failure", ms >= cd.TIMEOUT_MS, ms)
+      -- the loop's timer counts whole milliseconds from its own clock, so it can end a hair early by ours
+      ok("[2] the hang was a hang (the probe's time, to within the timer's grain), not a failure", ms >= cd.TIMEOUT_MS - 5, ms)
     end
   end
 end
