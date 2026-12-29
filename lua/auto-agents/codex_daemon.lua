@@ -49,7 +49,4 @@ function M.argv(cmd, env, cwd)
   return has and { M.FLAG } or {}
 end
 
----Test seam: forget the kept answers.
-function M._reset_for_tests() probe._reset_for_tests() end
-
 return M

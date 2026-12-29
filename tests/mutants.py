@@ -24,13 +24,15 @@ SERVICE = "tests/opencode_service_spec.lua"
 SPAWN = "tests/opencode_spawn_spec.lua"
 CODEX = "tests/codex_daemon_spec.lua"
 
-KEY = '    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\\0", 2) }, "\\0")'
-HELP = '  local help, why = run(argv, "--help", env, cwd, ms, label)\n  if not help then return nil, why end'
+READ = '  return run(argv, "--help", env, cwd, ms, M.shown(launch))'
+KEPT = ('  M._k = M._k or {}\n  local kk = bin .. "\\0" .. table.concat(launch, "\\0", 2)\n'
+        '  if M._k[kk] ~= nil then return M._k[kk] end\n'
+        '  local help, why = run(argv, "--help", env, cwd, ms, M.shown(launch))\n'
+        '  if help then M._k[kk] = help end\n  return help, why')
 SYSTEM = '    return vim.system(cmd, { cwd = cwd, env = env, text = true, timeout = ms }):wait()'
 OWN = '  return a == M.FLAG or vim.startswith(a, M.FLAG .. "=") or a == "--server" or vim.startswith(a, "--server=")'
 KIND = '  if explicit or kind == "before" then return {} end'
 SHELL = '  if SHELLS[name] then'
-ASKED = 'probe.help(launch, env, cwd, M.TIMEOUT_MS, function(h) return reads(h) ~= nil end)'
 ENVWORDS = '    while cmd[i] and cmd[i]:find("=", 1, true) and not option(cmd[i]) do i = i + 1 end'
 MISE = '  elseif first == "mise" and (cmd[2] == "exec" or cmd[2] == "x") then'
 PROGRAM = '  if not a or option(a) or a:find("=", 1, true) then return 1 end'
@@ -75,7 +77,7 @@ MATRICES = {
         (SERVICE, OS, "another flag asked", "[1] an OpenCode that takes --standalone gets it",
          'M.FLAG = "--standalone"', 'M.FLAG = "--no-daemon"'),
         (SERVICE, OS, "the probe's time not OpenCode's own", "[2] help hangs: bounded by the probe's time",
-         'probe.help(launch, env, cwd, M.TIMEOUT_MS, function(h)', 'probe.help(launch, env, cwd, 5000, function(h)'),
+         'probe.help(launch, env, cwd, M.TIMEOUT_MS)', 'probe.help(launch, env, cwd, 5000)'),
         (SERVICE, OS, "an OpenCode before the flag given it", "[1] an OpenCode before it gets nothing",
          KIND, '  if explicit then return {} end'),
         (SERVICE, OS, "a -- not seen", "[10] with an OpenCode that takes the flag: refused, saying to put it before the --",
@@ -146,20 +148,14 @@ MATRICES = {
          '  if cmd[1]:find("=", 1, true) then', '  if false then'),
         (SERVICE, OS, "a NAME=value after mise's -- read as the program", "[14] a NAME=value where mise's program should be is never shown",
          PROGRAM, '  if not a or option(a) then return 1 end'),
-        (SERVICE, P, "kept by the binary alone, not its version", "[4] the newer folder",
-         KEY, KEY.replace('vim.trim(version), ', '')),
-        (SERVICE, P, "kept by the binary alone, not the launcher's words", "[9] and kept by the launcher's words",
-         KEY, KEY.replace(', table.concat(launch, "\\0", 2)', '')),
+        (SERVICE, P, "a help kept from one start to the next", "[4] a wrapper of one version line that picks by the folder, asked in the older folder first",
+         READ, KEPT),
         (SERVICE, P, "the agent's env not used", "[4] a profile picking the newer",
          SYSTEM, SYSTEM.replace('env = env, ', '')),
         (SERVICE, P, "unbounded", "[2] help hangs: bounded by the probe's time",
          SYSTEM, SYSTEM.replace(', timeout = ms', '')),
         (SERVICE, P, "the launcher's words not run", "[9] a command behind a launcher is read through it",
          '  vim.list_extend(argv, launch, 2)\n', ''),
-        (SERVICE, P, "a kept help its asker can't use is answered", "[15] an empty help, then its own help at the same version: the flag (the refused help wasn't kept)",
-         '    if kept ~= nil and (not accept or accept(kept)) then return kept end', '    if kept ~= nil then return kept end'),
-        (SERVICE, OS, "the safeguard accepts any help", "[15] another program's help, then its own help at the same version: the flag (the refused help wasn't kept)",
-         ASKED, ASKED.replace('function(h) return reads(h) ~= nil end', 'function() return true end')),
         (SERVICE, P, "a failed read shows the launcher's words", "[14] and the words between are not in the message: no environment name, no value",
          '  return launch[1] .. " … " .. vim.fs.basename(launch[#launch])', '  return table.concat(launch, " ")'),
         (SERVICE, P, "a path's folders shown in a refusal", "[14] a path to the OpenCode is named by its file name, not its folders",
@@ -200,10 +196,8 @@ MATRICES = {
          '  return probe.takes_flag(program, M.FLAG, env, cwd, M.TIMEOUT_MS)', '  return probe.takes_flag(program, M.FLAG, env, cwd, 5000)'),
         (CODEX, CD, "--remote not skipped", "[5] one attached with --remote adds nothing",
          '    if a == M.FLAG or a == "--remote" or vim.startswith(a, "--remote=") then return {} end', '    if a == M.FLAG then return {} end'),
-        (CODEX, P, "a failure kept", "[3] fails, then answering: the flag (the failure wasn't kept)",
-         HELP, '  local help, why = run(argv, "--help", env, cwd, ms, label)\n  if not help then if key then _known[key] = "" end return nil, why end'),
-        (CODEX, P, "kept by the binary alone, not its version", "[4] the newer folder",
-         KEY, KEY.replace('vim.trim(version), ', '')),
+        (CODEX, P, "a help kept from one start to the next", "[4] the newer folder",
+         READ, KEPT),
         (CODEX, P, "the agent's env not used", "[4] a profile picking the newer",
          SYSTEM, SYSTEM.replace('env = env, ', '')),
         (CODEX, P, "unbounded", "[2] help hangs: bounded by the probe's time",

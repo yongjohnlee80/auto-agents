@@ -7,17 +7,13 @@
 ---
 ---The probe reads the CLI's `--help`, or says why it can't (not found, failing, or past its time),
 ---naming what it ran by its first and last words only (shown): the words between are the user's.
----A help is kept by the binary, its time, the words it is started with and its `--version` line,
----read as the start will run it (the agent's env and folder), since a shim (mise's) picks the CLI by
----both; a failure is never kept, and a kept help its asker can't use (an empty one, or another
----program's) is read again at the next start. Asked about a flag, it has three answers: takes it, lacks it, or
----unknown, with why.
+---Every start reads it anew, as that start will run it (the agent's env and folder), and nothing
+---is kept from one start to the next. A shim or a wrapper picks the CLI by the folder and the
+---environment, and nothing it prints, its version line included, says that two starts ran the
+---same one. Asked about a flag, it has three answers: takes it, lacks it, or unknown, with why.
 ---@module 'auto-agents.cli_probe'
 
 local M = {}
-
----@type table<string, string>
-local _known = {}
 
 ---find is program as a shell in cwd with PATH path finds it: a path is taken as it is (relative to
 ---cwd); a name, the first executable of that name on path.
@@ -70,40 +66,24 @@ end
 ---help is what launch prints for `--help`, started in cwd with env (the agent's, over Neovim's), or
 ---nil and why when it can't be read. launch is the words that start the CLI: its program alone
 ---({ "codex" }), or a launcher through the CLI it runs ({ "env", "FOO=bar", "opencode" }), so the
----help read is the one of the CLI the start runs. Each run is given ms (a mise shim runs mise
----first).
----accept, when given, says whether a help is one the asker can use. A kept help it refuses is
----read again, whoever it was kept for: a CLI that answered nothing once, with exit 0, is not held
----to that until its binary or version changes.
+---help read is the one of the CLI the start runs. The run is given ms (a mise shim runs mise
+---first). It is run at every call: see the module's note on why none is kept.
 ---@param launch string[]
 ---@param env table|nil
 ---@param cwd string
 ---@param ms integer
----@param accept (fun(help: string): boolean)|nil
 ---@return string|nil, string|nil
-function M.help(launch, env, cwd, ms, accept)
+function M.help(launch, env, cwd, ms)
   local path = (env and env.PATH) or vim.env.PATH or ""
   local bin = find(launch[1], path, cwd)
   if not bin then return nil, ("no %s on PATH"):format(launch[1]) end
   local argv = { bin }
   vim.list_extend(argv, launch, 2)
-  local st = vim.uv.fs_stat(bin)
-  local label = M.shown(launch)
-  local version = run(argv, "--version", env, cwd, ms, label)
-  local key
-  if version and vim.trim(version) ~= "" and st then
-    key = table.concat({ bin, tostring(st.mtime.sec), tostring(st.mtime.nsec), vim.trim(version), table.concat(launch, "\0", 2) }, "\0")
-    local kept = _known[key]
-    if kept ~= nil and (not accept or accept(kept)) then return kept end
-  end
-  local help, why = run(argv, "--help", env, cwd, ms, label)
-  if not help then return nil, why end
-  if key then _known[key] = help end
-  return help
+  return run(argv, "--help", env, cwd, ms, M.shown(launch))
 end
 
 ---takes_flag is whether program, started in cwd with env (the agent's, over Neovim's), names flag in
----its `--help`: true, false, or nil and why when that can't be told. Each run of the CLI is given ms
+---its `--help`: true, false, or nil and why when that can't be told. The run of the CLI is given ms
 ---(a mise shim runs mise first).
 ---@param program string
 ---@param flag string
@@ -116,8 +96,5 @@ function M.takes_flag(program, flag, env, cwd, ms)
   if not help then return nil, why end
   return help:find(flag, 1, true) ~= nil
 end
-
----Test seam: forget the kept answers.
-function M._reset_for_tests() _known = {} end
 
 return M
