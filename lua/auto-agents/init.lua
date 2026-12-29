@@ -849,11 +849,12 @@ end
 ---Spawn or recover the terminal for a main slot (1..4). When `winid` is
 ---supplied, fresh spawns place the buffer in that window BEFORE
 ---termopen — terminal inherits correct dimensions and TUIs render with
----the prompt anchored at the bottom (issue #1, second pass).
+---the prompt anchored at the bottom (issue #1, second pass). Called only by
+---ensure_main_slot_terminal, which holds the slot's one start at a time.
 ---@param slot integer
 ---@param winid integer|nil
 ---@return integer|nil bufnr
-local function ensure_main_slot_terminal(slot, winid)
+local function start_main_slot_terminal(slot, winid)
   local cfg = M.state.config
   if not cfg then return nil end
 
@@ -861,9 +862,6 @@ local function ensure_main_slot_terminal(slot, winid)
   if term and term:is_alive() then
     return term:get_bufnr()
   end
-  -- a crew registration waits for the daemon, and timers run meanwhile: one spawn per slot at a time
-  M.state.slot_spawning = M.state.slot_spawning or {}
-  if M.state.slot_spawning[slot] then return nil end
 
   local logger = require("auto-agents.log")
   local spec = resolve_slot_spec(slot)
@@ -887,7 +885,6 @@ local function ensure_main_slot_terminal(slot, winid)
   -- environment is whole, just before the terminal (auto-agents.crew_server)
   local agent_dir, crew_setup, server
   if spec.configured ~= false and spec.name then
-    M.state.slot_spawning[slot] = true
     local crew = require("auto-agents.crew")
     local kind, bin = crew.crew_kind(spec.kind), crew.autodoc_binary()
     -- AutoDoc's setup for the agent first (ADR 1793271500 r15 P2): its prompts go into the
@@ -921,7 +918,6 @@ local function ensure_main_slot_terminal(slot, winid)
     local reg = { codename = spec.name, kind = spec.kind, cwd = cwd, prompts = setup ~= nil and setup.prompts,
       mail_via = setup ~= nil and setup.mail_via or nil, path = ctx_path }
     local ok, handle, why = pcall(function() return crew.begin(reg) end)
-    M.state.slot_spawning[slot] = nil
     if not ok then
       -- a registration that raised: logged whole, said in one plain line, and the slot joins later
       -- as one with no answer does, never left unreachable with nothing said
@@ -1108,6 +1104,26 @@ local function ensure_main_slot_terminal(slot, winid)
   pcall(function()
     require("auto-agents.status.observer").attach(slot, bufnr, spec.kind)
   end)
+  return bufnr
+end
+
+---ensure_main_slot_terminal is a main slot's terminal, started when it has none
+---(start_main_slot_terminal), one start per slot at a time. A start waits more than once (the
+---crew's registration for the daemon, a setup's server for its socket, a CLI asked what it
+---takes), and timers and keys run meanwhile: a second call for the slot during any of those waits
+---gets nil and starts nothing, so it can neither end the first start's crew session nor forget
+---its editor token. The mark is held from before the first wait until the start ends, however it
+---ends.
+---@param slot integer
+---@param winid integer|nil
+---@return integer|nil bufnr
+local function ensure_main_slot_terminal(slot, winid)
+  M.state.slot_spawning = M.state.slot_spawning or {}
+  if M.state.slot_spawning[slot] then return nil end
+  M.state.slot_spawning[slot] = true
+  local ok, bufnr = pcall(start_main_slot_terminal, slot, winid)
+  M.state.slot_spawning[slot] = nil
+  if not ok then error(bufnr, 0) end
   return bufnr
 end
 

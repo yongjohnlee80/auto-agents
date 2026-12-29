@@ -26,6 +26,14 @@
 --  [10] a command that ends its options with -- can't take the flag after it: refused with an
 --       OpenCode that takes the flag, started as it is with one before it; a launcher's own -- is
 --       not OpenCode's
+--  [11] a command line handed to a shell (`bash -lc opencode`) is never read, so nothing is run: it
+--       says the flag inside the line, or is refused; a word after the line is the shell's
+--  [12] a help is OpenCode's own only by its command's line: a wrapper's help that mentions
+--       opencode is refused, never taken for an OpenCode before the flag; the flag counts as a line
+--       of its own, not in a sentence
+--  [13] which word is the OpenCode: a folder named opencode is an argument; a launcher's own
+--       argument named opencode is passed over for the next word; with no such word the command's
+--       flag counts wherever it stands; after opencode itself every word is its own
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -48,7 +56,8 @@ local os_ = require("auto-agents.opencode_service")
 os_.TIMEOUT_MS = 300
 
 -- lines of two real helps, as each OpenCode prints them: 2.5.1's, which names the flag, and
--- 1.19.6's, the last before the shared server
+-- 1.19.6's, the last before the shared server (0.15.31 and 1.0.0 print the same command's line,
+-- narrower)
 local NEWER = {
   "USAGE",
   "  opencode <subcommand> [flags] [<directory>]",
@@ -318,6 +327,133 @@ do
   local f = os_.argv({ "run", "--", "opencode" }, { PATH = run }, folder())
   ok("[10] a launcher's own -- before opencode is not the end of OpenCode's options",
     vim.deep_equal(f, { "--standalone" }), vim.inspect(f))
+end
+
+-- [11] a command line handed to a shell
+do
+  local mark = vim.fn.tempname()
+  local ran = "echo \"$0 $*\" >> '" .. mark .. "'\n"
+  -- a shell and an OpenCode that each leave a mark when run at all
+  local dir = put(put(put(script(ran .. plays(NEWER)), "bash", ran), "sh", ran), "fish", ran)
+  local function refused(name, cmd)
+    local a, why = os_.argv(cmd, { PATH = dir }, folder())
+    ok("[11] " .. name .. ": refused, saying to put the flag inside the line", a == nil and type(why) == "string"
+      and why:find("after opencode inside the line", 1, true) ~= nil and why:find("--standalone", 1, true) ~= nil,
+      vim.inspect({ a, why }))
+  end
+  refused("a shell's command line (bash -lc opencode)", { "bash", "-lc", "opencode" })
+  refused("a --standalone after the line is the shell's word", { "bash", "-lc", "opencode", "--standalone" })
+  refused("a line with a model and no flag", { "sh", "-c", "opencode --model provider/model" })
+  refused("behind a launcher, after the shell's other options",
+    { "env", "FOO=bar", "bash", "--login", "-o", "pipefail", "-c", "opencode" })
+  refused("a longer word in the line is not the flag", { dir .. "/bash", "-ic", "opencode --standalone-ish" })
+  for name, cmd in pairs({
+    ["a line that says --standalone"] = { "bash", "-lc", "opencode --standalone" },
+    ["a line that names its server"] = { "sh", "-c", "exec opencode --server=http://localhost:4096 --model provider/model" },
+    ["fish's --command=line"] = { "fish", "--command=opencode --model provider/model --standalone" },
+    ["a quoted flag in the line"] = { "bash", "-c", "opencode '--standalone'" },
+  }) do
+    local a = os_.argv(cmd, { PATH = dir }, folder())
+    ok("[11] " .. name .. " starts as it is", vim.deep_equal(a, {}), vim.inspect(a))
+  end
+  ok("[11] and none of them ran the shell or its OpenCode", vim.uv.fs_stat(mark) == nil,
+    vim.uv.fs_stat(mark) and table.concat(vim.fn.readfile(mark), " | "))
+  -- a shell given a script file is handed no line: it is read as any launcher is
+  local sh = put(opencode(NEWER), "bash",
+    "case \"$1\" in --version) echo 'GNU bash, version 5.3';; --help) echo 'Usage: bash [option] ... [file]';; esac\n")
+  local b, bwhy = os_.argv({ "bash", "start-opencode.sh" }, { PATH = sh }, folder())
+  ok("[11] a shell running a script file is read as a launcher, and refused for its own help",
+    b == nil and type(bwhy) == "string" and bwhy:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ b, bwhy }))
+  local c = os_.argv({ "opencode", "--prompt", "run it", "bash", "-c", "ls" }, { PATH = opencode(NEWER) }, folder())
+  ok("[11] a shell among OpenCode's own words is no shell's line", vim.deep_equal(c, { "--standalone" }), vim.inspect(c))
+end
+
+-- [12] a help is OpenCode's own only by its command's line
+do
+  -- a stand-in that answers --version and --help wherever they stand among its words
+  local function tool(lines, name)
+    return script("for a in \"$@\"; do case \"$a\" in --version) echo 'tool 1.0.0'; exit 0;; --help) printf '%s\\n' "
+      .. said(lines) .. "; exit 0;; esac; done\n", name)
+  end
+  local function refused(name, cmd, dir)
+    local a, why = os_.argv(cmd, { PATH = dir }, folder())
+    ok("[12] " .. name .. ": refused, never taken for an OpenCode before the flag", a == nil and type(why) == "string"
+      and why:find("doesn't read as OpenCode's", 1, true) ~= nil, vim.inspect({ a, why }))
+  end
+  refused("a wrapper whose help names itself (Usage: run-opencode)", { "run-opencode" },
+    tool({ "Usage: run-opencode [ARGS]...", "Runs opencode with our settings." }, "run-opencode"))
+  refused("a launcher whose help mentions opencode", { "agent-run", "--tool", "opencode" },
+    tool({ "Usage: agent-run --tool NAME", "  NAME  one of: claude, codex, opencode" }, "agent-run"))
+  refused("a help with OpenCode's command in a sentence", { "opencode" },
+    tool({ "this tool wraps opencode <subcommand> [flags]", "  --standalone   wrap alone" }))
+  refused("a wrapper's help that mentions opencode and has a --standalone of its own", { "oc-wrap" },
+    tool({ "Usage: oc-wrap [OPTION]... (runs opencode)", "  --standalone   keep the wrapper to itself" }, "oc-wrap"))
+  refused("a longer command's line (opencode-dev [project])", { "opencode" },
+    tool({ "Commands:", "  opencode-dev [project]       start opencode tui" }))
+  refused("an OpenCode's line with neither the flag nor the older command", { "opencode" },
+    tool({ "USAGE", "  opencode <command> [flags]", "  the older opencode [project] is gone" }))
+  local a = os_.argv({ "opencode" }, { PATH = tool({ "Commands:",
+    "  opencode [project]           start opencode tui                      [default]", "Options:",
+    "      --print-logs  print logs to stderr (server logs need --standalone)" }) }, folder())
+  ok("[12] the flag in a sentence is no line of its own: an OpenCode before it starts as it is",
+    vim.deep_equal(a, {}), vim.inspect(a))
+  local b = os_.argv({ "opencode" }, { PATH = tool({ "USAGE", "  opencode <subcommand> [flags] [<directory>]", "FLAGS",
+    "  --standalone, -S        Run with a private server" }) }, folder())
+  ok("[12] a flag's line with a short form beside it is the flag", vim.deep_equal(b, { "--standalone" }), vim.inspect(b))
+end
+
+-- [13] which word is the OpenCode a command runs
+do
+  -- a launcher that is given a folder first: its own help alone, else `go-in DIR COMMAND [ARG]...`
+  local GOIN = "case \"$1\" in --version) echo 'go-in 1.0.0'; exit 0;; --help) echo 'Usage: go-in DIR COMMAND [ARG]...'; exit 0;; esac\n"
+    .. "shift; p=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
+  local dir = put(opencode(NEWER), "go-in", GOIN)
+  local project = vim.fn.tempname() .. "/opencode"
+  vim.fn.mkdir(project, "p")
+  local a = os_.argv({ "go-in", project, "opencode" }, { PATH = dir }, folder())
+  ok("[13] a folder named opencode before the command is an argument, not the OpenCode",
+    vim.deep_equal(a, { "--standalone" }), vim.inspect(a))
+  local cwd = folder()
+  vim.fn.mkdir(cwd .. "/work/opencode", "p")
+  local a2 = os_.argv({ "go-in", "work/opencode", "opencode" }, { PATH = dir }, cwd)
+  ok("[13] nor is one given from the agent's folder", vim.deep_equal(a2, { "--standalone" }), vim.inspect(a2))
+
+  -- a launcher that takes a tool's name, then --, then the command; before the -- its help is its own
+  local TOOLRUN = "for a in \"$@\"; do case \"$a\" in --) break;; --version) echo 'tool-run 1.0.0'; exit 0;; "
+    .. "--help) echo 'Usage: tool-run exec TOOL... -- COMMAND [ARG]...'; exit 0;; esac; done\n"
+    .. "while [ $# -gt 0 ] && [ \"$1\" != -- ]; do shift; done; shift\np=\"$1\"; shift; exec \"${0%/*}/$p\" \"$@\"\n"
+  for name, c in pairs({
+    ["takes the flag"] = { NEWER, { "tool-run", "exec", "opencode", "--", "opencode" }, { "--standalone" } },
+    ["has the flag in its own words"] = { NEWER, { "tool-run", "exec", "opencode", "--", "opencode", "--standalone" }, {} },
+    ["is one before the flag"] = { OLDER, { "tool-run", "exec", "opencode", "--", "opencode", "--model", "provider/model" }, {} },
+  }) do
+    local b = os_.argv(c[2], { PATH = put(opencode(c[1]), "tool-run", TOOLRUN) }, folder())
+    ok("[13] a launcher's own argument named opencode is passed over for the next word, whose OpenCode " .. name,
+      vim.deep_equal(b, c[3]), vim.inspect(b))
+  end
+
+  -- no word named opencode: a launcher's own -- hides nothing
+  local nix = script("exit 1\n", "nix")
+  local d = os_.argv({ "nix", "run", "nixpkgs#opencode", "--", "--standalone" }, { PATH = nix }, folder())
+  ok("[13] with no word named opencode, a --standalone after the launcher's -- starts as it is, and nothing is run",
+    vim.deep_equal(d, {}), vim.inspect(d))
+  local e = os_.argv({ "nix", "run", "nixpkgs#opencode", "--", "--server", "http://localhost:4096" }, { PATH = nix }, folder())
+  ok("[13] and so does a server named there", vim.deep_equal(e, {}), vim.inspect(e))
+  local wrapped = put(script(plays(NEWER), "oc"), "my-oc", "exec \"${0%/*}/oc\" \"$@\"\n")
+  local f, fwhy = os_.argv({ "my-oc", "--", "project" }, { PATH = wrapped }, folder())
+  ok("[13] with no such word and a -- in the command, the flag can't be added: refused, saying where to put it",
+    f == nil and type(fwhy) == "string" and fwhy:find("put --standalone before the --", 1, true) ~= nil, vim.inspect({ f, fwhy }))
+
+  -- a command that starts with opencode: every later word is its own, and is never run as a command
+  local mark = vim.fn.tempname()
+  local odd = script("case \"$1\" in --version) echo 'opencode v0.0.0-test';; --help) echo 'not a help';; *) echo ran >> '"
+    .. mark .. "';; esac\n")
+  local g, gwhy = os_.argv({ "opencode", "attach", "opencode" }, { PATH = odd }, folder())
+  ok("[13] a command that starts with opencode is read as that one alone: its later words are not run",
+    g == nil and type(gwhy) == "string" and gwhy:find("`opencode --help`", 1, true) ~= nil and vim.uv.fs_stat(mark) == nil,
+    vim.inspect({ g, gwhy, ran = vim.uv.fs_stat(mark) ~= nil }))
+  local h = os_.argv({ "opencode", "--", "opencode", "--standalone" }, { PATH = opencode(NEWER) }, folder())
+  ok("[13] and a --standalone after its own -- is still no option", h == nil, vim.inspect(h))
 end
 
 io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))

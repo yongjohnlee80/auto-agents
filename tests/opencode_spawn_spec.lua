@@ -16,6 +16,9 @@
 --       token minted for this start is forgotten, its crew session ends start_failed, and one
 --       error names the agent, the flag and what to do
 --   [6] once that OpenCode answers, the same slot starts, with the flag
+--   [7] one start per slot at a time, to its end: a second focus of the slot while its start is
+--       still under way (after its registration) starts nothing, and ends and forgets nothing
+--   [8] a start that raises frees the slot: its next start goes through
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -96,9 +99,14 @@ vim.env.PATH = bin .. ":" .. (vim.env.PATH or "")
 -- the terminal: records the options each one is built with, and shows a buffer of its own
 local real_terminal = require("auto-agents.terminal")
 local launched = {}
+local terminal_fails = false -- the next terminal raises instead of starting
 package.loaded["auto-agents.terminal"] = setmetatable({
   resolve_provider = function() return "fake" end,
   new = function(_, opts)
+    if terminal_fails then
+      terminal_fails = false
+      error("the terminal could not start", 0)
+    end
     launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd })
     local buf = vim.api.nvim_create_buf(false, true)
     local alive = true
@@ -119,7 +127,7 @@ vim.notify = function(msg, level) notices[#notices + 1] = { msg = tostring(msg),
 
 local aa = require("auto-agents")
 local setup_ok, setup_err = pcall(aa.setup, {
-  panel = { side = "right", min_width = 50, max_width = 120, editor_floor = 30, percentage = 0.30 },
+  panel = { side = "right", min_width = 50, max_width = 120, editor_floor = 30, percentage = 0.30, slot_count = 7 },
   agents = { bootstrap = {} },
   kb = {},
   term = { enabled = false },
@@ -136,8 +144,12 @@ aa.state.config.agents.bootstrap = {
   -- cleared for the adapter's (agent.sanitize_cmd), and `opencode` on PATH would start instead
   { slot = 4, name = "four", kind = "opencode", cmd = { older .. "/opencode", "--model", "provider/model" } },
   { slot = 5, name = "five", kind = "opencode", cmd = { broken .. "/opencode", "--model", "provider/model" } },
+  { slot = 6, name = "six", kind = "opencode" },
+  { slot = 7, name = "seven", kind = "opencode" },
 }
-ok("the roster names this spec's five slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("five") == 5,
+aa.state.config.panel.slot_count = 7
+aa.sync_slot_count()
+ok("the roster names this spec's seven slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("seven") == 7,
   vim.inspect(aa.state.config.agents.bootstrap))
 
 -- the crew's daemon: a session that answers, and keeps what it was asked
@@ -296,6 +308,49 @@ do
       and cmd[#cmd] == "--standalone", seen())
   ok("[6] under a new session and token, and nothing more is ended or forgotten",
     registered == 6 and #exits() == 1 and #forgotten == 1 and #minted == 6, vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten, minted = minted }))
+end
+
+-- [7] one start per slot at a time, to its end. A start waits more than once, and other work runs
+-- during a wait: here the slot is focused again from inside the minting of its token, which comes
+-- after its registration.
+do
+  local again = {}
+  local mint = es.agent_env
+  es.agent_env = function(agent, ...)
+    if agent == "six" and not again.done then
+      again.done = true
+      again.fine, again.err = pcall(aa.focus_slot, 6)
+      again.launched, again.registered = #launched, registered
+    end
+    return mint(agent, ...)
+  end
+  local l0, r0, m0, e0, f0 = #launched, registered, #minted, #exits(), #forgotten
+  focus(6)
+  es.agent_env = mint
+  ok("[7] a second focus of the slot during its start returns without raising, and starts nothing",
+    again.done == true and again.fine == true and again.launched == l0 and again.registered == r0 + 1, vim.inspect(again))
+  ok("[7] the slot starts once: one terminal, one session, one token",
+    #launched == l0 + 1 and registered == r0 + 1 and #minted == m0 + 1,
+    vim.inspect({ launched = #launched - l0, registered = registered - r0, minted = #minted - m0 }))
+  ok("[7] its session is not ended and its token is not forgotten", #exits() == e0 and #forgotten == f0,
+    vim.inspect({ exits = exits(), forgotten = forgotten }))
+  local cmd = launched[#launched] and launched[#launched].cmd
+  ok("[7] and it reaches the terminal with the flag", flags(cmd) == 1 and cmd[#cmd] == "--standalone", vim.inspect(cmd))
+  focus(6)
+  ok("[7] once started, a focus finds its terminal and starts nothing more", #launched == l0 + 1 and registered == r0 + 1,
+    vim.inspect({ launched = #launched - l0, registered = registered - r0 }))
+end
+
+-- [8] a start that raises frees the slot
+do
+  local l0 = #launched
+  terminal_fails = true
+  pcall(aa.focus_slot, 7)
+  ok("[8] a start whose terminal raises leaves the slot without one", #launched == l0 and aa.state.slot_terminals[7] == nil, seen())
+  focus(7)
+  local cmd = launched[#launched] and launched[#launched].cmd
+  ok("[8] and its next start goes through, with the flag",
+    #launched == l0 + 1 and aa.state.slot_terminals[7] ~= nil and flags(cmd) == 1 and cmd[#cmd] == "--standalone", seen())
 end
 
 vim.fn.delete(work, "rf")
