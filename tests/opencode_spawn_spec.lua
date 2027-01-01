@@ -435,6 +435,8 @@ do
   vim.uv.fs_symlink(own, link)
   local folder = grants.cwd_for
   local folders = { [13] = own }
+  local rows = aa.state.config.agents.bootstrap
+  rows[8].cmd, rows[9].cmd = nil, nil -- a shell's line shows no folder: [12]'s own cells say when that is so
   grants.cwd_for = function(slot) return folders[slot] or folder(slot) end
   -- told starts a slot and answers what the user is told of --continue
   local function told(slot)
@@ -458,11 +460,39 @@ do
   ok("[12] and neither itself, nor an OpenCode of another folder, nor an agent of another kind",
     msg:find("twelve", 2, true) == nil and msg:find("thirteen", 1, true) == nil and msg:find("fourteen", 1, true) == nil, msg)
   ok("[12] alone in its folder: no notice", #told(13) == 0, vim.inspect(notices))
-  folders[1] = link
+  -- one() is slot 13 started again, and the one notice it gives
+  local function one()
+    again(13)
+    t = told(13)
+    return #t == 1 and t[1].msg or vim.inspect(t)
+  end
+  folders[1] = link -- its grant changes while it runs
   again(13)
-  t = told(13)
-  ok("[12] another that names the same folder by a link counts: -c is --continue",
-    #t == 1 and vim.startswith(t[1].msg, "thirteen: ") and t[1].msg:find("that of one.", 1, true) ~= nil, vim.inspect(t))
+  ok("[12] an agent that runs is where it was started: not in the folder its grant names now", #told(13) == 0, vim.inspect(notices))
+  again(12)
+  t = told(12)
+  ok("[12] and still among those of the folder it was started in", #t == 1 and t[1].msg:find("that of one, ", 1, true) ~= nil, vim.inspect(t))
+  again(1)
+  focus(1)
+  msg = one()
+  ok("[12] started again it is in the other, by a link to the same folder too: -c is --continue",
+    vim.startswith(msg, "thirteen: ") and msg:find("that of one.", 1, true) ~= nil, msg)
+  again(1) -- and it runs no more
+  ok("[12] an agent that doesn't run counts where it would start", one():find("that of one.", 1, true) ~= nil)
+  folders[1] = nil
+  rows[1].cmd = { "opencode", "--model", "provider/model", own }
+  ok("[12] an agent whose command names this folder counts, wherever its terminal starts", one():find("that of one.", 1, true) ~= nil)
+  rows[1].cmd = { "opencode", "--odd", own }
+  msg = one()
+  ok("[12] one whose folder can't be told is not named", msg:find("may be that of another OpenCode agent.", 1, true) ~= nil, msg)
+  rows[1].cmd = nil
+  rows[13].cmd = { "opencode", "-c", work .. "/project" }
+  msg = one()
+  ok("[12] its own folder is the one its command names", msg:find("that of one, two, ", 1, true) ~= nil, msg)
+  rows[13].cmd = { "opencode", "-c", "--odd", own }
+  msg = one()
+  ok("[12] and when that can't be told, nobody is named", msg:find("may be that of another OpenCode agent.", 1, true) ~= nil, msg)
+  rows[13].cmd = { "opencode", "-c" }
   grants.cwd_for = folder
 end
 

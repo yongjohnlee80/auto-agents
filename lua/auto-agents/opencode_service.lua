@@ -207,6 +207,42 @@ function M.continues(cmd)
   return false
 end
 
+-- OpenCode's options that take the next word, and those that take none (2.5.1's help, and 1.19.6's)
+local TAKES = {
+  ["--session"] = true, ["-s"] = true, ["--prompt"] = true, ["-p"] = true, ["--server"] = true, ["--log-level"] = true,
+  ["--model"] = true, ["-m"] = true, ["--agent"] = true, ["--port"] = true, ["--hostname"] = true,
+}
+local ALONE = { [M.FLAG] = true, ["--auto"] = true, ["--continue"] = true, ["-c"] = true, ["--print-logs"] = true, ["--fork"] = true }
+
+---folder is the folder an OpenCode started as cmd in cwd works in: cwd, or the one cmd names as its
+---directory. nil when cmd doesn't show which: a word after an option that isn't known here may be the
+---option's, and a word that is no folder is something else (a subcommand).
+---@param cmd string[]|nil
+---@param cwd string
+---@return string|nil
+function M.folder(cmd, cwd)
+  if not cmd or not cmd[1] then return cwd end
+  local named, unknown, ended
+  local i = program(cmd) + 1
+  while i <= #cmd do
+    local a = cmd[i]
+    if ended or not option(a) then
+      if named or unknown then return nil end
+      named = a
+    elseif a == "--" then
+      ended, unknown = true, false
+    elseif TAKES[a] then
+      i, unknown = i + 1, false
+    else
+      unknown = not ALONE[a] and not a:find("=", 1, true)
+    end
+    i = i + 1
+  end
+  if not named then return cwd end
+  local dir = named:sub(1, 1) == "/" and named or (cwd .. "/" .. named)
+  return vim.fn.isdirectory(dir) == 1 and dir or nil
+end
+
 M.TABS_ENV = "OPENCODE_CLI_CONFIG_CONTENT" -- OpenCode 2's TUI merges it over the user's cli.json for one start
 
 ---without_tabs is the value of TABS_ENV that turns an agent's tabs off: what is set already (the
