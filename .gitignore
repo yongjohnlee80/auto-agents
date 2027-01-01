@@ -22,3 +22,4 @@ nvim.log
 PLAN.md
 PERFORMANCE.md
 LAYERED-ARCHITECTURE.md
+__pycache__/
