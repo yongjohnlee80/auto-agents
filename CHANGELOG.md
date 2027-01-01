@@ -8,6 +8,12 @@ All notable changes to `auto-agents.nvim` are documented here.
   and its folder go by it. `agent add`, `agent edit` and `agent rename` refuse a name or a title that
   another slot has, whatever its case. In a roster file edited by hand, the agent in the higher slot
   doesn't start (or the one that isn't running yet), and the message names the other slot.
+- **An OpenCode agent started with `--continue` says so when it shares its folder.** `--continue` (or
+  `-c`) opens the folder's newest conversation, whoever's it is: another agent's in the same folder,
+  one it has open at the time. The agent starts as its command says, and one notice names the other
+  OpenCode agents of that folder (one that runs, by where it was started; a directory in a command
+  counts) and what to use instead: `--session <id>`, in place of `--continue`,
+  which wins when a command has both (read on OpenCode 2.5.1).
 
 ## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, no help is kept between starts
 

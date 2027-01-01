@@ -55,6 +55,10 @@
 ---An agent's OpenCode also runs without its tabs (without_tabs). OpenCode 2 keeps the list of them by
 ---folder, not by agent: two agents in one folder would share it, and one could go on with the
 ---other's conversation; and what is typed into the terminal goes to whichever tab shows.
+---An agent whose command says --continue opens the folder's newest conversation, which may be that of
+---another agent there, open in it at the time. The start goes on, with a notice (continues,
+---init._continue_notice): the command is the user's own.
+---
 ---@module 'auto-agents.opencode_service'
 
 local probe = require("auto-agents.cli_probe")
@@ -188,6 +192,62 @@ end
 ---@return boolean
 function M.runs(cmd)
   return type(cmd) == "table" and type(cmd[1]) == "string" and cmd[1] ~= "" and vim.fs.basename(cmd[program(cmd)]) == "opencode"
+end
+
+-- OpenCode's options that take the next word, and those that take none. 2.5.1's are from its help and its
+-- own runs; --model, --agent, --port, --hostname and --fork are 1.x's, from its documents and not from a run.
+local TAKES = {
+  ["--session"] = true, ["-s"] = true, ["--prompt"] = true, ["-p"] = true, ["--server"] = true, ["--log-level"] = true,
+  ["--model"] = true, ["-m"] = true, ["--agent"] = true, ["--port"] = true, ["--hostname"] = true,
+}
+local ALONE = { [M.FLAG] = true, ["--auto"] = true, ["--continue"] = true, ["-c"] = true, ["--print-logs"] = true, ["--fork"] = true }
+
+---read is what cmd says to its OpenCode: whether it goes on with the folder's newest conversation, and the
+---words that are no option's. unsure: one of those may be an option's word, after an option not known here.
+---@param cmd string[]
+---@return { continues: boolean, words: string[], unsure: boolean }
+local function read(cmd)
+  local out = { continues = false, words = {}, unsure = false }
+  local unknown, ended = false, false
+  local i = program(cmd) + 1
+  while i <= #cmd do
+    local a = cmd[i]
+    if ended or not option(a) then
+      out.words[#out.words + 1] = a
+      out.unsure, unknown = out.unsure or unknown, false
+    elseif a == "--" then
+      ended, unknown = true, false
+    elseif TAKES[a] then
+      i, unknown = i + 1, false
+    else
+      if a == "--continue" or a == "-c" or a == "--continue=true" then out.continues = true end
+      unknown = not ALONE[a] and not a:find("=", 1, true)
+    end
+    i = i + 1
+  end
+  return out
+end
+
+---continues is whether cmd starts OpenCode on the newest conversation of its folder, whoever's it is
+---(--continue, -c). It does so beside a --session too (read on 2.5.1).
+---@param cmd string[]
+---@return boolean
+function M.continues(cmd) return read(cmd).continues end
+
+---folder is the folder an OpenCode started as cmd in cwd works in: cwd, or the one cmd names as its
+---directory. nil when cmd doesn't show which: a word after an option that isn't known here may be the
+---option's, and a word that is no folder is something else (a subcommand).
+---@param cmd string[]|nil
+---@param cwd string
+---@return string|nil
+function M.folder(cmd, cwd)
+  if not cmd or not cmd[1] then return cwd end
+  local said = read(cmd)
+  local named = said.words[1]
+  if not named then return cwd end
+  if said.unsure or #said.words > 1 then return nil end
+  local dir = named:sub(1, 1) == "/" and named or (cwd .. "/" .. named)
+  return vim.fn.isdirectory(dir) == 1 and dir or nil
 end
 
 M.TABS_ENV = "OPENCODE_CLI_CONFIG_CONTENT" -- OpenCode 2's TUI merges it over the user's cli.json for one start
