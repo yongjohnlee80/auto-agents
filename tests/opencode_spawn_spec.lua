@@ -8,7 +8,7 @@
 -- session that answers a registration; the editor socket's token is a counter. Everything else is
 -- the plugin's own code. Stand-in OpenCodes are shell scripts (tests/opencode_service_spec.lua).
 --   [1] a plain opencode slot reaches the terminal with its command and exactly one --standalone,
---       last; it keeps its crew session and its editor token
+--       last, and without OpenCode's tabs; it keeps its crew session and its editor token
 --   [2] a command behind a launcher (`env FOO=bar opencode`) reaches it with the flag too
 --   [3] a command that says --standalone reaches it with that one, not two
 --   [4] an OpenCode before the flag reaches it as it is
@@ -112,7 +112,7 @@ package.loaded["auto-agents.terminal"] = setmetatable({
       terminal_fails = false
       error("the terminal could not start", 0)
     end
-    launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd })
+    launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd, env = opts.env })
     local buf = vim.api.nvim_create_buf(false, true)
     local alive = true
     return setmetatable({
@@ -251,6 +251,8 @@ do
   local cmd = launched[1] and launched[1].cmd
   ok("[1] a plain opencode slot reaches the terminal", #launched == 1 and starts_with(cmd, { "opencode" }), seen())
   ok("[1] with exactly one --standalone, last", flags(cmd) == 1 and cmd[#cmd] == "--standalone", vim.inspect(cmd))
+  local tabs = launched[1] and (launched[1].env or {}).OPENCODE_CLI_CONFIG_CONTENT
+  ok("[1] and without OpenCode's tabs", tabs ~= nil and vim.deep_equal(vim.json.decode(tabs), { tabs = { mode = "off" } }), tabs)
   ok("[1] the slot has its terminal", aa.state.slot_terminals[1] ~= nil and aa.state.slot_terminals[1]:is_alive())
   ok("[1] it keeps its crew session and its editor token", registered == 1 and #exits() == 0 and #forgotten == 0
     and #minted == 1 and minted[1].agent == "one", vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten, minted = minted }))

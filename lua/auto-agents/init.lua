@@ -1042,6 +1042,16 @@ local function start_main_slot_terminal(slot, winid)
   -- when its CLI takes the flag and its command doesn't already name a server; the spawn is
   -- refused when that can't be told
   local kept, kwhy = M._off_shared_server(spec, crew_setup, server, env, cwd)
+  if kept and M._opencode_safeguard(spec) then -- and it has no tabs, which agents in one folder would share
+    local oc = require("auto-agents.opencode_service")
+    local tabs, twhy = oc.without_tabs(env)
+    if tabs then
+      env = env or {}
+      env[oc.TABS_ENV] = tabs
+    else
+      kept, kwhy = nil, twhy
+    end
+  end
   if not kept then
     require("auto-agents.crew_server").stop(server)
     require("auto-agents.crew").finish(crew_session, "start_failed")
@@ -1581,11 +1591,13 @@ end
 
 ---_opencode_safeguard reports whether a spawn's OpenCode agent must be kept off OpenCode's shared
 ---background server (auto-agents.opencode_service): a configured opencode slot with a command,
----whatever its crew setup, which gives OpenCode no server of its own.
+---whatever its crew setup, which gives OpenCode no server of its own; or a generic one whose
+---command starts opencode.
 ---@param spec table
 ---@return boolean
 function M._opencode_safeguard(spec)
-  return spec.configured ~= false and spec.kind == "opencode" and type(spec.cmd) == "table" and spec.cmd[1] ~= nil
+  if spec.configured == false or type(spec.cmd) ~= "table" or spec.cmd[1] == nil then return false end
+  return spec.kind == "opencode" or (spec.kind == "generic" and require("auto-agents.opencode_service").runs(spec.cmd))
 end
 
 ---_off_shared_server is the command a spawn starts spec's agent with, so it never runs in its CLI's

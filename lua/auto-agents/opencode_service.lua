@@ -51,6 +51,10 @@
 ---shared server, which run their own); or unknown (not found, failing, past its time, or not
 ---OpenCode's). Unknown refuses the start, saying why and what to do: either way of starting it
 ---could be wrong.
+---
+---An agent's OpenCode also runs without its tabs (without_tabs). OpenCode 2 keeps the list of them by
+---folder, not by agent: two agents in one folder would share it, and one could go on with the
+---other's conversation; and what is typed into the terminal goes to whichever tab shows.
 ---@module 'auto-agents.opencode_service'
 
 local probe = require("auto-agents.cli_probe")
@@ -176,6 +180,40 @@ function M.argv(cmd, env, cwd)
       :format(M.FLAG, WHAT, M.FLAG)
   end
   return { M.FLAG }
+end
+
+---runs is whether cmd's program is named opencode, where a program is looked for (program). Nothing
+---is run: it tells a slot of another kind (`generic`) that starts OpenCode all the same.
+---@param cmd string[]|nil
+---@return boolean
+function M.runs(cmd)
+  return type(cmd) == "table" and type(cmd[1]) == "string" and cmd[1] ~= "" and vim.fs.basename(cmd[program(cmd)]) == "opencode"
+end
+
+M.TABS_ENV = "OPENCODE_CLI_CONFIG_CONTENT" -- OpenCode 2's TUI merges it over the user's cli.json for one start
+
+---without_tabs is the value of TABS_ENV that turns an agent's tabs off: what is set already (the
+---agent's env, else Neovim's), kept but for the tabs' mode. nil and why when that can't be read; why
+---never shows it. An OpenCode 1 doesn't read the variable.
+---@param env table|nil
+---@return string|nil value, string|nil why
+function M.without_tabs(env)
+  local set = (env or {})[M.TABS_ENV]
+  if set == nil then set = vim.env[M.TABS_ENV] end
+  local cfg = vim.empty_dict()
+  if set ~= nil and set ~= "" then
+    local ok, v = pcall(vim.json.decode, set)
+    if not ok or type(v) ~= "table" or (vim.islist(v) and next(v) ~= nil) or set:match("^%s*%[") then
+      return nil, M.TABS_ENV .. " is set and is not a JSON object"
+    end
+    cfg = v
+  end
+  if cfg.tabs ~= nil and (type(cfg.tabs) ~= "table" or (vim.islist(cfg.tabs) and next(cfg.tabs) ~= nil)) then
+    return nil, M.TABS_ENV .. "'s tabs is not an object"
+  end
+  cfg.tabs = cfg.tabs or vim.empty_dict()
+  cfg.tabs.mode = "off"
+  return vim.json.encode(cfg)
 end
 
 return M
