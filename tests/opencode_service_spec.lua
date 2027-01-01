@@ -44,6 +44,8 @@
 --       and a binary the Codex safeguard asked first is read again when asked as an OpenCode
 --  [16] an agent's tabs are off, whatever a value already set says of them; the rest of that value is
 --       kept, and one that can't be read gives nil, and a why that doesn't show it
+--  [17] a command that goes on with its folder's newest conversation (--continue), by OpenCode's options alone
+--  [18] the folder a command works in: where it starts, or the directory it names; none when that can't be told
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -668,6 +670,35 @@ do
   local d = os_.argv({ dir .. "/opencode" }, { PATH = dir }, cwd)
   ok("[15] the same binary asked as an OpenCode is read again, not answered from what Codex's safeguard read",
     vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
+end
+
+-- [17] a command that goes on with its folder's newest conversation
+do
+  local function says(...) return os_.continues({ ... }) end
+  ok("[17] --continue and -c, anywhere among OpenCode's options", says("opencode", "--continue") and says("opencode", "--model", "p/m", "-c")
+    and says("opencode", "--continue=true"))
+  ok("[17] beside a --session too: OpenCode goes on with the newest all the same", says("opencode", "--session", "ses_1", "--continue"))
+  ok("[17] not without it, nor switched off", not says("opencode") and not says("opencode", "--session", "ses_1") and not says("opencode", "--continue=false"))
+  ok("[17] not after the -- that ends OpenCode's options", not says("opencode", "--", "--continue"))
+  ok("[17] a launcher's words are none of OpenCode's", not says("env", "A=-c", "opencode") and says("env", "A=b", "opencode", "-c"))
+end
+
+-- [18] the folder a command works in
+do
+  local cwd, other = folder(), folder()
+  vim.fn.mkdir(cwd .. "/sub", "p")
+  local function at(...) return os_.folder({ ... }, cwd) end
+  ok("[18] where it starts, for a command that names no directory", at("opencode") == cwd and at("opencode", "--model", "p/m", "-c") == cwd
+    and at("env", "A=b", "opencode", "--session", "ses_1", "--log-level=warn") == cwd and os_.folder(nil, cwd) == cwd)
+  ok("[18] the directory it names, before its options or after them", at("opencode", other, "-c") == other and at("opencode", "-c", other) == other
+    and at("opencode", "--model", "p/m", "--standalone", other) == other and at("opencode", "-c", "--", other) == other)
+  ok("[18] a relative one from where it starts", at("opencode", "sub") == cwd .. "/sub")
+  ok("[18] an option's word is no directory", at("opencode", "--prompt", other, "--continue") == cwd and at("opencode", "-s", other) == cwd)
+  ok("[18] not told: a word after an option not known here", at("opencode", "--odd", other) == nil)
+  ok("[18] but an option not known here with no word after it says nothing of the folder", at("opencode", other, "--odd") == other
+    and at("opencode", "--odd", "--continue") == cwd and at("opencode", "--odd", "-c", other) == other and at("opencode", "--odd=1", other) == other
+    and at("opencode", "--odd", "--model", "p/m", other) == other)
+  ok("[18] not told: a word that is no folder, and two words", at("opencode", "run") == nil and at("opencode", "sub", other) == nil)
 end
 
 io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))
