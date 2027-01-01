@@ -23,6 +23,8 @@
 --       and so is one whose line says the flag
 --  [10] settings for OpenCode's TUI already set that can't be read: refused, the value not shown
 --  [11] a generic slot whose command starts opencode gets the flag and no tabs too
+--  [12] a command that says --continue, in a folder other OpenCode agents work in: it starts, and one
+--       notice names them and --session; alone in its folder, or without the word, there is none
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -157,10 +159,13 @@ aa.state.config.agents.bootstrap = {
   { slot = 9, name = "nine", kind = "opencode", cmd = { "tcsh", "-c", "opencode --model provider/model --standalone" } },
   { slot = 10, name = "ten", kind = "opencode" },
   { slot = 11, name = "eleven", kind = "generic", cmd = { "opencode", "--model", "provider/model" } },
+  { slot = 12, name = "twelve", kind = "opencode", cmd = { "opencode", "--continue" } },
+  { slot = 13, name = "thirteen", kind = "generic", cmd = { "opencode", "-c" } },
+  { slot = 14, name = "fourteen", kind = "claude", cmd = { "claude" } },
 }
-aa.state.config.panel.slot_count = 11
+aa.state.config.panel.slot_count = 14
 aa.sync_slot_count()
-ok("the roster names this spec's eleven slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("eleven") == 11,
+ok("the roster names this spec's fourteen slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("fourteen") == 14,
   vim.inspect(aa.state.config.agents.bootstrap))
 
 -- the crew's daemon: a session that answers, and keeps what it was asked
@@ -420,6 +425,45 @@ do
     #launched == l0 + 1 and flags(l.cmd) == 1 and l.cmd[#l.cmd] == "--standalone", seen())
   local tabs = l and (l.env or {}).OPENCODE_CLI_CONFIG_CONTENT
   ok("[11] and without OpenCode's tabs", tabs ~= nil and vim.deep_equal(vim.json.decode(tabs), { tabs = { mode = "off" } }), tabs)
+end
+
+-- [12] a command that says --continue
+do
+  local grants = require("auto-agents.resources.grants")
+  local own, link = work .. "/own", work .. "/link"
+  vim.fn.mkdir(own, "p")
+  vim.uv.fs_symlink(own, link)
+  local folder = grants.cwd_for
+  local folders = { [13] = own }
+  grants.cwd_for = function(slot) return folders[slot] or folder(slot) end
+  -- told starts a slot and answers what the user is told of --continue
+  local function told(slot)
+    local l0, before, out = #launched, #notices, {}
+    focus(slot)
+    ok(("[12] slot %d starts"):format(slot), #launched == l0 + 1, seen())
+    for i = before + 1, #notices do
+      if notices[i].msg:find("--continue", 1, true) then out[#out + 1] = notices[i] end
+    end
+    return out
+  end
+  local function again(slot) aa.state.slot_terminals[slot]:kill() end
+  ok("[12] no start before this one was told of it", not vim.iter(notices):any(function(n) return n.msg:find("--continue", 1, true) ~= nil end), vim.inspect(notices))
+  local t = told(12)
+  local msg = t[1] and t[1].msg or ""
+  ok("[12] --continue among other OpenCode agents: one notice, a warning, in one line",
+    #t == 1 and t[1].level == vim.log.levels.WARN and not msg:find("\n", 1, true), vim.inspect(t))
+  ok("[12] it names the agent, the others of its folder, a generic one too, and --session",
+    vim.startswith(msg, "twelve: ") and msg:find("one, two, ", 1, true) ~= nil and msg:find("eleven", 1, true) ~= nil
+      and msg:find("--session <id>", 1, true) ~= nil, msg)
+  ok("[12] and neither itself, nor an OpenCode of another folder, nor an agent of another kind",
+    msg:find("twelve", 2, true) == nil and msg:find("thirteen", 1, true) == nil and msg:find("fourteen", 1, true) == nil, msg)
+  ok("[12] alone in its folder: no notice", #told(13) == 0, vim.inspect(notices))
+  folders[1] = link
+  again(13)
+  t = told(13)
+  ok("[12] another that names the same folder by a link counts: -c is --continue",
+    #t == 1 and vim.startswith(t[1].msg, "thirteen: ") and t[1].msg:find("that of one.", 1, true) ~= nil, vim.inspect(t))
+  grants.cwd_for = folder
 end
 
 vim.fn.delete(work, "rf")

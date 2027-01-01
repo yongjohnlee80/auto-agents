@@ -55,6 +55,10 @@
 ---An agent's OpenCode also runs without its tabs (without_tabs). OpenCode 2 keeps the list of them by
 ---folder, not by agent: two agents in one folder would share it, and one could go on with the
 ---other's conversation; and what is typed into the terminal goes to whichever tab shows.
+---An agent whose command says --continue opens the folder's newest conversation, which may be that of
+---another agent there, open in it at the time. The start goes on, with a notice (continues,
+---init._continue_notice): the command is the user's own.
+---
 ---@module 'auto-agents.opencode_service'
 
 local probe = require("auto-agents.cli_probe")
@@ -188,6 +192,19 @@ end
 ---@return boolean
 function M.runs(cmd)
   return type(cmd) == "table" and type(cmd[1]) == "string" and cmd[1] ~= "" and vim.fs.basename(cmd[program(cmd)]) == "opencode"
+end
+
+---continues is whether cmd starts OpenCode on the newest conversation of its folder, whoever's it is
+---(--continue, -c). It does so beside a --session too (read on 2.5.1).
+---@param cmd string[]
+---@return boolean
+function M.continues(cmd)
+  local at = program(cmd)
+  for i = at + 1, #cmd do
+    if cmd[i] == "--" then return false end
+    if cmd[i] == "--continue" or cmd[i] == "-c" or cmd[i] == "--continue=true" then return true end
+  end
+  return false
 end
 
 M.TABS_ENV = "OPENCODE_CLI_CONFIG_CONTENT" -- OpenCode 2's TUI merges it over the user's cli.json for one start

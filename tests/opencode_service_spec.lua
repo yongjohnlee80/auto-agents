@@ -44,6 +44,7 @@
 --       and a binary the Codex safeguard asked first is read again when asked as an OpenCode
 --  [16] an agent's tabs are off, whatever a value already set says of them; the rest of that value is
 --       kept, and one that can't be read gives nil, and a why that doesn't show it
+--  [17] a command that goes on with its folder's newest conversation (--continue), by OpenCode's options alone
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -668,6 +669,17 @@ do
   local d = os_.argv({ dir .. "/opencode" }, { PATH = dir }, cwd)
   ok("[15] the same binary asked as an OpenCode is read again, not answered from what Codex's safeguard read",
     vim.deep_equal(d, { "--standalone" }), vim.inspect(d))
+end
+
+-- [17] a command that goes on with its folder's newest conversation
+do
+  local function says(...) return os_.continues({ ... }) end
+  ok("[17] --continue and -c, anywhere among OpenCode's options", says("opencode", "--continue") and says("opencode", "--model", "p/m", "-c")
+    and says("opencode", "--continue=true"))
+  ok("[17] beside a --session too: OpenCode goes on with the newest all the same", says("opencode", "--session", "ses_1", "--continue"))
+  ok("[17] not without it, nor switched off", not says("opencode") and not says("opencode", "--session", "ses_1") and not says("opencode", "--continue=false"))
+  ok("[17] not after the -- that ends OpenCode's options", not says("opencode", "--", "--continue"))
+  ok("[17] a launcher's words are none of OpenCode's", not says("env", "A=-c", "opencode") and says("env", "A=b", "opencode", "-c"))
 end
 
 io.stdout:write(("\n%d passed, %d failed\n"):format(pass, fail))

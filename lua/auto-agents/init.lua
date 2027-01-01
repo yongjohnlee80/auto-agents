@@ -875,6 +875,7 @@ local function start_main_slot_terminal(slot, winid)
   end
 
   local cwd = require("auto-agents.cwd").resolve(cfg.terminal, build_cwd_ctx(cfg))
+  local base = cwd -- a slot's folder when it has none of its own
   -- M5: explicit `resource cwd` grant > first path grant > cwd.resolve default.
   cwd = require("auto-agents.resources").cwd_for(slot, cwd)
   local env = build_agent_env(spec, cwd)
@@ -1061,6 +1062,8 @@ local function start_main_slot_terminal(slot, winid)
     return nil
   end
   spec.cmd = kept
+  local shared = M._continue_notice(slot, spec, cwd, base)
+  if shared then vim.notify(shared, vim.log.levels.WARN, { title = "auto-agents" }) end
   local term_opts = {
     cmd = spec.cmd,
     cwd = cwd,
@@ -1625,6 +1628,30 @@ function M._off_shared_server(spec, crew_setup, server, env, cwd)
   local cmd = vim.list_slice(spec.cmd)
   vim.list_extend(cmd, extra)
   return cmd
+end
+
+---_continue_notice is what the user is told when spec's OpenCode agent is started on the newest
+---conversation of its folder (--continue) and other OpenCode agents of the roster work in that folder:
+---the newest may be theirs. nil when there is nothing to tell. An agent that isn't running counts: its
+---conversations are in the folder all the same.
+---@param slot integer
+---@param spec table
+---@param cwd string the agent's folder
+---@param base string the folder of a slot that has none of its own
+---@return string|nil
+function M._continue_notice(slot, spec, cwd, base)
+  if not (M._opencode_safeguard(spec) and require("auto-agents.opencode_service").continues(spec.cmd)) then return nil end
+  local function real(dir) return vim.uv.fs_realpath(dir) or vim.fs.normalize(dir) end
+  local others = {}
+  for _, s in ipairs(M.configured_slots()) do
+    local other = s ~= slot and M._resolve_slot_spec(s)
+    if other and M._opencode_safeguard(other) and real(require("auto-agents.resources").cwd_for(s, base)) == real(cwd) then
+      others[#others + 1] = other.name or ("slot " .. s)
+    end
+  end
+  if #others == 0 then return nil end
+  return ("%s: --continue opens this folder's newest conversation, which may be that of %s. To keep its own, put --session <id> in its command in place of --continue (`opencode session list` names them).")
+    :format(spec.name or spec.kind, table.concat(others, ", "))
 end
 
 ---v0.2.39: enumerate every currently-spawned agent slot. Returns
