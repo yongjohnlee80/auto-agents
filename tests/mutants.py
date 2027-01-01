@@ -53,6 +53,10 @@ REFUSED = ('    require("auto-agents.crew_server").stop(server)\n'
            '  end\n'
            '  spec.cmd = kept')
 
+ROSTER_SPEC = "tests/roster_spec.lua"
+ROSTER = "lua/auto-agents/roster.lua"
+WIZARD = "lua/auto-agents/panel/wizard_specs.lua"
+
 # (suite, file, name, the assertion it must fail (the start of its name), old, new)
 MATRICES = {
     "opencode_service": [
@@ -199,6 +203,36 @@ MATRICES = {
          HELD, HELD.replace('M.state.slot_spawning[slot] = true', 'M.state.slot_spawning[slot] = nil')),
         (SPAWN, I, "a start that raises keeps the slot's mark", "[8] and its next start goes through, with the flag",
          HELD, HELD.replace('  M.state.slot_spawning[slot] = nil', '  if ok then M.state.slot_spawning[slot] = nil end')),
+    ],
+    "roster": [
+        (ROSTER_SPEC, ROSTER, "case tells two names apart", "[1] a name in capitals another slot has is refused",
+         's = vim.fn.tolower(vim.trim(s))', 's = vim.trim(s)'),
+        (ROSTER_SPEC, ROSTER, "blanks tell two names apart", "[1] a name between blanks another slot has is refused",
+         's = vim.fn.tolower(vim.trim(s))', 's = vim.fn.tolower(s)'),
+        (ROSTER_SPEC, ROSTER, "another's title not looked at", "[1] a title another slot has is refused",
+         '(M.same(e.name, text) or M.same(e.title, text))', 'M.same(e.name, text)'),
+        (ROSTER_SPEC, ROSTER, "its own name taken for another's", "[1] its own, in other letters, is taken",
+         'if e.slot ~= slot and (M.same', 'if (M.same'),
+        (ROSTER_SPEC, ROSTER, "no name taken for a name", "[2] with no name there is nothing to refuse",
+         '  return a ~= nil and a == folded(b)', '  return a == folded(b)'),
+        (ROSTER_SPEC, ROSTER, "the higher slot first", "[4] the lower slot starts",
+         'e.slot < slot and M.same(e.name, name)', 'e.slot ~= slot and M.same(e.name, name)'),
+        (ROSTER_SPEC, ROSTER, "an agent that runs not looked at", "[5] another of its name, in a lower slot, doesn't while it runs",
+         'if s ~= slot and M.same(term.agent_name, name) and', 'if false and'),
+        (ROSTER_SPEC, ROSTER, "one that has ended taken for one that runs", "[5] once that one has ended, it starts",
+         ' and term.is_alive and term:is_alive() then return s end', ' then return s end'),
+        (ROSTER_SPEC, WIZARD, "the name not checked", "[2] a new agent with another's name is refused",
+         '      validate = its_own("name"),\n', ''),
+        (ROSTER_SPEC, WIZARD, "the title not checked", "[2] and with another's title",
+         '      validate = its_own("title"),\n', ''),
+        (ROSTER_SPEC, WIZARD, "an edit refused over a name it has", "[3] edited in its slot, an agent keeps the name it shares",
+         'if existing and values.slot == slot and existing[field] == v then return true end', ''),
+        (ROSTER_SPEC, WIZARD, "a name kept in another slot", "[3] written to another slot it is a second of that name",
+         'if existing and values.slot == slot and existing[field]', 'if existing and existing[field]'),
+        (ROSTER_SPEC, I, "a rename not checked", "[1] a name another slot has is refused",
+         '      if why then return false, why end\n', ''),
+        (ROSTER_SPEC, I, "a second of the name started", "[4] the higher doesn't",
+         '  if namesake then\n', '  if false then\n'),
     ],
     "codex_daemon": [
         (CODEX, CD, "unknown taken as a Codex before the flag", "[2] help fails: refused",

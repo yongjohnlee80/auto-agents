@@ -4,6 +4,11 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+- **Two agents can't have one name.** An agent's name is its codename, and its crew session, its mail
+  and its folder go by it. `agent add`, `agent edit` and `agent rename` refuse a name or a title that
+  another slot has, whatever its case. In a roster file edited by hand, the agent in the higher slot
+  doesn't start (or the one that isn't running yet), and the message names the other slot.
+
 ## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, no help is kept between starts
 
 - **An OpenCode `cmd` is read in three forms, and no other starts.** v0.4.4 looked for the word
