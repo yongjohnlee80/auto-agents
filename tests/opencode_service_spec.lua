@@ -257,13 +257,14 @@ do
   local function same(got, want) return got ~= nil and vim.deep_equal(vim.json.decode(got), want) end
   ok("[16] nothing set", same(os_.without_tabs({}), { tabs = { mode = "off" } }))
   ok("[16] an empty value, and an empty object", same(off(""), { tabs = { mode = "off" } }) and same(off("{}"), { tabs = { mode = "off" } }))
+  ok("[16] an empty tabs object", same(off('{"tabs":{}}'), { tabs = { mode = "off" } }))
   ok("[16] the rest is kept", same(off('{"theme":{"name":"x"},"tabs":{"mode":"on","layout":"vertical"}}'),
     { theme = { name = "x" }, tabs = { mode = "off", layout = "vertical" } }))
   vim.env[os_.TABS_ENV] = '{"animations":false}'
   ok("[16] Neovim's own value, where the agent's env has none", same(os_.without_tabs(nil), { animations = false, tabs = { mode = "off" } }))
   ok("[16] the agent's comes first", same(off('{"animations":true}'), { animations = true, tabs = { mode = "off" } }))
   vim.env[os_.TABS_ENV] = nil
-  for _, bad in ipairs({ "private", '["private"]', "[]", "null", '{} "private"', '{"tabs":"private"}', '{"tabs":["private"]}' }) do
+  for _, bad in ipairs({ "private", '["private"]', "[]", "null", '{} "private"', '{"tabs":"private"}', '{"tabs":["private"]}', '{"tabs":[]}' }) do
     local v, why = off(bad)
     ok("[16] refused: " .. bad, v == nil and type(why) == "string" and why:find(os_.TABS_ENV, 1, true) ~= nil and not why:find("private", 1, true), why)
   end

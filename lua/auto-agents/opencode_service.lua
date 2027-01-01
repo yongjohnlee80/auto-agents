@@ -203,12 +203,12 @@ function M.without_tabs(env)
   local cfg = vim.empty_dict()
   if set ~= nil and set ~= "" then
     local ok, v = pcall(vim.json.decode, set)
-    if not ok or type(v) ~= "table" or (vim.islist(v) and next(v) ~= nil) or set:match("^%s*%[") then
+    if not ok or type(v) ~= "table" or vim.islist(v) then -- {} is decoded as a dict, [] as a list
       return nil, M.TABS_ENV .. " is set and is not a JSON object"
     end
     cfg = v
   end
-  if cfg.tabs ~= nil and (type(cfg.tabs) ~= "table" or (vim.islist(cfg.tabs) and next(cfg.tabs) ~= nil)) then
+  if cfg.tabs ~= nil and (type(cfg.tabs) ~= "table" or vim.islist(cfg.tabs)) then
     return nil, M.TABS_ENV .. "'s tabs is not an object"
   end
   cfg.tabs = cfg.tabs or vim.empty_dict()
