@@ -8,7 +8,7 @@
 -- session that answers a registration; the editor socket's token is a counter. Everything else is
 -- the plugin's own code. Stand-in OpenCodes are shell scripts (tests/opencode_service_spec.lua).
 --   [1] a plain opencode slot reaches the terminal with its command and exactly one --standalone,
---       last; it keeps its crew session and its editor token
+--       last, and without OpenCode's tabs; it keeps its crew session and its editor token
 --   [2] a command behind a launcher (`env FOO=bar opencode`) reaches it with the flag too
 --   [3] a command that says --standalone reaches it with that one, not two
 --   [4] an OpenCode before the flag reaches it as it is
@@ -21,6 +21,8 @@
 --   [8] a start that raises frees the slot: its next start goes through
 --   [9] a slot whose command starts a shell: refused as any refusal is, with the shell never run,
 --       and so is one whose line says the flag
+--  [10] settings for OpenCode's TUI already set that can't be read: refused, the value not shown
+--  [11] a generic slot whose command starts opencode gets the flag and no tabs too
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -112,7 +114,7 @@ package.loaded["auto-agents.terminal"] = setmetatable({
       terminal_fails = false
       error("the terminal could not start", 0)
     end
-    launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd })
+    launched[#launched + 1] = vim.deepcopy({ cmd = opts.cmd, cwd = opts.cwd, env = opts.env })
     local buf = vim.api.nvim_create_buf(false, true)
     local alive = true
     return setmetatable({
@@ -153,10 +155,12 @@ aa.state.config.agents.bootstrap = {
   { slot = 7, name = "seven", kind = "opencode" },
   { slot = 8, name = "eight", kind = "opencode", cmd = { "tcsh", "-Ec", "opencode" } },
   { slot = 9, name = "nine", kind = "opencode", cmd = { "tcsh", "-c", "opencode --model provider/model --standalone" } },
+  { slot = 10, name = "ten", kind = "opencode" },
+  { slot = 11, name = "eleven", kind = "generic", cmd = { "opencode", "--model", "provider/model" } },
 }
-aa.state.config.panel.slot_count = 9
+aa.state.config.panel.slot_count = 11
 aa.sync_slot_count()
-ok("the roster names this spec's nine slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("nine") == 9,
+ok("the roster names this spec's eleven slots", aa.slot_for_name("one") == 1 and aa.slot_for_name("eleven") == 11,
   vim.inspect(aa.state.config.agents.bootstrap))
 
 -- the crew's daemon: a session that answers, and keeps what it was asked
@@ -251,6 +255,8 @@ do
   local cmd = launched[1] and launched[1].cmd
   ok("[1] a plain opencode slot reaches the terminal", #launched == 1 and starts_with(cmd, { "opencode" }), seen())
   ok("[1] with exactly one --standalone, last", flags(cmd) == 1 and cmd[#cmd] == "--standalone", vim.inspect(cmd))
+  local tabs = launched[1] and (launched[1].env or {}).OPENCODE_CLI_CONFIG_CONTENT
+  ok("[1] and without OpenCode's tabs", tabs ~= nil and vim.deep_equal(vim.json.decode(tabs), { tabs = { mode = "off" } }), tabs)
   ok("[1] the slot has its terminal", aa.state.slot_terminals[1] ~= nil and aa.state.slot_terminals[1]:is_alive())
   ok("[1] it keeps its crew session and its editor token", registered == 1 and #exits() == 0 and #forgotten == 0
     and #minted == 1 and minted[1].agent == "one", vim.inspect({ registered = registered, exits = exits(), forgotten = forgotten, minted = minted }))
@@ -383,6 +389,37 @@ do
   ok("[9] a shell handed a line that says the flag is refused all the same: nothing reaches the terminal",
     #launched == l0 and aa.state.slot_terminals[9] == nil, seen())
   ok("[9] and its shell was not run to find out either", vim.uv.fs_stat(shell_ran) == nil)
+end
+
+-- [10] settings for OpenCode's TUI that can't be read
+do
+  local TABS = "OPENCODE_CLI_CONFIG_CONTENT"
+  local l0, e0, before = #launched, #exits(), #notices
+  vim.env[TABS] = "private"
+  focus(10)
+  ok("[10] settings that can't be read: nothing reaches the terminal, and the slot has none",
+    #launched == l0 and aa.state.slot_terminals[10] == nil, seen())
+  ok("[10] its crew session ends start_failed", #exits() == e0 + 1 and exits()[#exits()].params[5] == "start_failed")
+  local errors = {}
+  for i = before + 1, #notices do
+    if notices[i].level == vim.log.levels.ERROR then errors[#errors + 1] = notices[i].msg end
+  end
+  ok("[10] one error names the agent and the variable, and not its value", #errors == 1 and errors[1]:find("ten did not start", 1, true) ~= nil
+    and errors[1]:find(TABS, 1, true) ~= nil and errors[1]:find("private", 1, true) == nil, vim.inspect(errors))
+  vim.env[TABS] = nil
+  focus(10)
+  ok("[10] once they can be, it starts", #launched == l0 + 1 and aa.state.slot_terminals[10] ~= nil, seen())
+end
+
+-- [11] a generic slot whose command starts opencode
+do
+  local l0 = #launched
+  focus(11)
+  local l = launched[#launched]
+  ok("[11] a generic slot that starts opencode: with exactly one --standalone, last",
+    #launched == l0 + 1 and flags(l.cmd) == 1 and l.cmd[#l.cmd] == "--standalone", seen())
+  local tabs = l and (l.env or {}).OPENCODE_CLI_CONFIG_CONTENT
+  ok("[11] and without OpenCode's tabs", tabs ~= nil and vim.deep_equal(vim.json.decode(tabs), { tabs = { mode = "off" } }), tabs)
 end
 
 vim.fn.delete(work, "rf")

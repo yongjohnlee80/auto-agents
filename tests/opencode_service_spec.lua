@@ -15,7 +15,7 @@
 --   [5] a command that already says --standalone, or names its server with --server, adds nothing
 --       and runs no probe
 --   [6] the safeguard applies to every configured opencode slot with a command, with a crew setup
---       or without, and to no other kind
+--       or without, to a generic one whose command starts opencode, and to no other kind
 --   [7] one binary asked about two flags answers each (the Codex safeguard asks the same probe)
 --   [8] the command a spawn starts with: an opencode slot's own, then --standalone; a Codex slot's
 --       still its --no-daemon; another kind's untouched; unknown gives no command, and why
@@ -42,6 +42,8 @@
 --  [15] no help is kept: after an empty help or another program's, each with exit 0, the same
 --       OpenCode of the same version answering with its own help gets the flag at the next start;
 --       and a binary the Codex safeguard asked first is read again when asked as an OpenCode
+--  [16] an agent's tabs are off, whatever a value already set says of them; the rest of that value is
+--       kept, and one that can't be read gives nil, and a why that doesn't show it
 -- (tests/opencode_spawn_spec.lua drives a slot's real start through the safeguard.)
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -241,7 +243,31 @@ do
   ok("[6] a slot with no command never", aa._opencode_safeguard({ kind = "opencode" }) == false
     and aa._opencode_safeguard({ kind = "opencode", cmd = {} }) == false)
   ok("[6] another kind never", aa._opencode_safeguard({ kind = "codex", cmd = { "codex" } }) == false
-    and aa._opencode_safeguard({ kind = "generic", cmd = { "opencode" } }) == false)
+    and aa._opencode_safeguard({ kind = "generic", cmd = { "aider" } }) == false)
+  for _, cmd in ipairs({ { "opencode" }, { "/usr/bin/opencode", "--model", "x" }, { "env", "A=b", "opencode" }, { "mise", "exec", "opencode", "--", "opencode" } }) do
+    ok("[6] a generic slot that starts opencode too: " .. table.concat(cmd, " "), aa._opencode_safeguard({ kind = "generic", cmd = cmd }) == true)
+  end
+  ok("[6] one that only names it among its words never",
+    aa._opencode_safeguard({ kind = "generic", cmd = { "aider", "opencode" } }) == false)
+end
+
+-- [16] no tabs
+do
+  local function off(v) return os_.without_tabs({ [os_.TABS_ENV] = v }) end
+  local function same(got, want) return got ~= nil and vim.deep_equal(vim.json.decode(got), want) end
+  ok("[16] nothing set", same(os_.without_tabs({}), { tabs = { mode = "off" } }))
+  ok("[16] an empty value, and an empty object", same(off(""), { tabs = { mode = "off" } }) and same(off("{}"), { tabs = { mode = "off" } }))
+  ok("[16] an empty tabs object", same(off('{"tabs":{}}'), { tabs = { mode = "off" } }))
+  ok("[16] the rest is kept", same(off('{"theme":{"name":"x"},"tabs":{"mode":"on","layout":"vertical"}}'),
+    { theme = { name = "x" }, tabs = { mode = "off", layout = "vertical" } }))
+  vim.env[os_.TABS_ENV] = '{"animations":false}'
+  ok("[16] Neovim's own value, where the agent's env has none", same(os_.without_tabs(nil), { animations = false, tabs = { mode = "off" } }))
+  ok("[16] the agent's comes first", same(off('{"animations":true}'), { animations = true, tabs = { mode = "off" } }))
+  vim.env[os_.TABS_ENV] = nil
+  for _, bad in ipairs({ "private", '["private"]', "[]", "null", '{} "private"', '{"tabs":"private"}', '{"tabs":["private"]}', '{"tabs":[]}' }) do
+    local v, why = off(bad)
+    ok("[16] refused: " .. bad, v == nil and type(why) == "string" and why:find(os_.TABS_ENV, 1, true) ~= nil and not why:find("private", 1, true), why)
+  end
 end
 
 -- [7] one program whose --help names OpenCode's flag and not Codex's: each safeguard gets its own

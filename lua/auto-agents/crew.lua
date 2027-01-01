@@ -252,7 +252,7 @@ M.SETUP_WAIT_MS = 5000
 ---started. env is the agent's own environment (the profile's included): it is the command's
 ---process environment, never its arguments, which any user can read. An answer is kept for the
 ---session by binary (path, size, mtime), kind, program, agent folder and the env that changes it
----(PATH, OPENCODE_CONFIG_CONTENT); a failure is not. agent_dir, the agent's own folder
+---(PATH, OPENCODE_CONFIG_CONTENT, OPENCODE_CLI_CONFIG_CONTENT); a failure is not. agent_dir, the agent's own folder
 ---(agent_folder), is `--agent-dir`: a kind's files there (folder_files: agy's MCP config) and its
 ---server (server, server_socket: a Codex agent's own app-server, which the host runs, crew_server)
 ---come only with one. nil and why when it can't be had; older is true for
@@ -272,6 +272,7 @@ function M.agent_setup(kind, bin, program, env, run, mail_via, agent_dir)
   program = (type(program) == "string" and program ~= "") and program or kind
   local function from(k) return env[k] or vim.env[k] or "" end
   local key = table.concat({ plugin_env_key(bin, nil), kind, program, from("PATH"), from("OPENCODE_CONFIG_CONTENT"),
+    from("OPENCODE_CLI_CONFIG_CONTENT"),
     mail_via or "", agent_dir or "" }, "\0")
   if _setups[key] then
     _modes[M.crew_kind(kind)] = _setups[key].mail_via -- a kept answer is this spawn's too
