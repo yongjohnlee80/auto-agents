@@ -80,6 +80,16 @@ function M.agent(mode, slot)
     return fallback
   end
 
+  -- What another slot is called is not taken. An agent edited in its own slot keeps what it has: a
+  -- roster may hold a name twice from before, and its other fields can still be changed.
+  local function its_own(field)
+    return function(v, values)
+      if existing and values.slot == slot and existing[field] == v then return true end
+      local why = require("auto-agents.roster").refuses(values.slot, v)
+      return why == nil, why
+    end
+  end
+
   local title = (mode == "edit")
     and ("auto-agents: edit slot " .. tostring(slot or "?"))
     or  "auto-agents: new agent"
@@ -129,6 +139,7 @@ function M.agent(mode, slot)
       default = default("name", ""),
       placeholder = (existing and existing.name) or "(blank to auto-generate)",
       parse = blank_to_nil,
+      validate = its_own("name"),
     },
     {
       field = "title",
@@ -136,6 +147,7 @@ function M.agent(mode, slot)
       default = default("title", ""),
       placeholder = (existing and existing.title) or "(blank to inherit name)",
       parse = blank_to_nil,
+      validate = its_own("title"),
     },
     {
       field = "role",

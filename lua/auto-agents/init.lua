@@ -865,6 +865,15 @@ local function start_main_slot_terminal(slot, winid)
 
   local logger = require("auto-agents.log")
   local spec = resolve_slot_spec(slot)
+  local namesake = require("auto-agents.roster").namesake(slot, spec.name)
+  if namesake then
+    vim.notify(("slot %d did not start: slot %d is called %s too, and two agents can't have one name. Rename one in the admin slot: agent rename %d <new-name>")
+      :format(slot, namesake, spec.name, slot), vim.log.levels.ERROR, { title = "auto-agents" })
+    return nil
+  end
+  -- its name is taken from here on, before the first wait: the roster may change during one, and another
+  -- slot start (roster.namesake)
+  if spec.name then M.state.slot_spawning[slot] = spec.name end
   local resolved = require("auto-agents.terminal").resolve_provider(cfg)
   if resolved == "native" and spec.cmd[1] and vim.fn.executable(spec.cmd[1]) ~= 1 then
     logger.warn(
@@ -1107,6 +1116,7 @@ local function start_main_slot_terminal(slot, winid)
   end
   term.editor_token = editor_token
   term.crew_session = crew_session
+  term.agent_name = spec.name -- what it runs as, whatever the roster says later (roster.namesake)
   if folder ~= nil then term.opencode = { name = spec.name or ("slot " .. slot), folder = folder } end -- while it runs (_other_opencodes)
   -- the server's end ends the CLI (and its session): no TUI left on a dead --remote
   require("auto-agents.crew_server").bind(server, function() term:kill() end)
@@ -1128,7 +1138,7 @@ end
 ---takes), and timers and keys run meanwhile: a second call for the slot during any of those waits
 ---gets nil and starts nothing, so it can neither end the first start's crew session nor forget
 ---its editor token. The mark is held from before the first wait until the start ends, however it
----ends.
+---ends; it is the agent's name once that is known, which no other slot then starts under.
 ---@param slot integer
 ---@param winid integer|nil
 ---@return integer|nil bufnr
@@ -2605,10 +2615,11 @@ end
 
 ---Rename a slot's bootstrap entry (mutates config.agents.bootstrap).
 ---No process restart — the new name surfaces in winbar/status on the
----next render cycle.
+---next render cycle. A name another slot has is refused, with why.
 ---@param slot integer
 ---@param new_name string
 ---@return boolean
+---@return string|nil why
 function M.rename_slot(slot, new_name)
   local cfg = M.state.config
   if not cfg then return false end
@@ -2616,6 +2627,8 @@ function M.rename_slot(slot, new_name)
   cfg.agents.bootstrap = cfg.agents.bootstrap or {}
   for _, e in ipairs(cfg.agents.bootstrap) do
     if e.slot == slot then
+      local why = require("auto-agents.roster").refuses(slot, new_name)
+      if why then return false, why end
       e.name = new_name
       if slot >= 0 and slot <= M.MAX_SLOT then
         M.refresh_winbar()

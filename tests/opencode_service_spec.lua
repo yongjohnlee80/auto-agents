@@ -680,6 +680,7 @@ do
   ok("[17] beside a --session too: OpenCode goes on with the newest all the same", says("opencode", "--session", "ses_1", "--continue"))
   ok("[17] not without it, nor switched off", not says("opencode") and not says("opencode", "--session", "ses_1") and not says("opencode", "--continue=false"))
   ok("[17] not after the -- that ends OpenCode's options", not says("opencode", "--", "--continue"))
+  ok("[17] not when it is another option's word", not says("opencode", "--prompt", "-c") and says("opencode", "--prompt", "-c", "-c"))
   ok("[17] a launcher's words are none of OpenCode's", not says("env", "A=-c", "opencode") and says("env", "A=b", "opencode", "-c"))
 end
 

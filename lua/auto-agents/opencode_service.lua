@@ -194,25 +194,45 @@ function M.runs(cmd)
   return type(cmd) == "table" and type(cmd[1]) == "string" and cmd[1] ~= "" and vim.fs.basename(cmd[program(cmd)]) == "opencode"
 end
 
----continues is whether cmd starts OpenCode on the newest conversation of its folder, whoever's it is
----(--continue, -c). It does so beside a --session too (read on 2.5.1).
----@param cmd string[]
----@return boolean
-function M.continues(cmd)
-  local at = program(cmd)
-  for i = at + 1, #cmd do
-    if cmd[i] == "--" then return false end
-    if cmd[i] == "--continue" or cmd[i] == "-c" or cmd[i] == "--continue=true" then return true end
-  end
-  return false
-end
-
--- OpenCode's options that take the next word, and those that take none (2.5.1's help, and 1.19.6's)
+-- OpenCode's options that take the next word, and those that take none. 2.5.1's are from its help and its
+-- own runs; --model, --agent, --port, --hostname and --fork are 1.x's, from its documents and not from a run.
 local TAKES = {
   ["--session"] = true, ["-s"] = true, ["--prompt"] = true, ["-p"] = true, ["--server"] = true, ["--log-level"] = true,
   ["--model"] = true, ["-m"] = true, ["--agent"] = true, ["--port"] = true, ["--hostname"] = true,
 }
 local ALONE = { [M.FLAG] = true, ["--auto"] = true, ["--continue"] = true, ["-c"] = true, ["--print-logs"] = true, ["--fork"] = true }
+
+---read is what cmd says to its OpenCode: whether it goes on with the folder's newest conversation, and the
+---words that are no option's. unsure: one of those may be an option's word, after an option not known here.
+---@param cmd string[]
+---@return { continues: boolean, words: string[], unsure: boolean }
+local function read(cmd)
+  local out = { continues = false, words = {}, unsure = false }
+  local unknown, ended = false, false
+  local i = program(cmd) + 1
+  while i <= #cmd do
+    local a = cmd[i]
+    if ended or not option(a) then
+      out.words[#out.words + 1] = a
+      out.unsure, unknown = out.unsure or unknown, false
+    elseif a == "--" then
+      ended, unknown = true, false
+    elseif TAKES[a] then
+      i, unknown = i + 1, false
+    else
+      if a == "--continue" or a == "-c" or a == "--continue=true" then out.continues = true end
+      unknown = not ALONE[a] and not a:find("=", 1, true)
+    end
+    i = i + 1
+  end
+  return out
+end
+
+---continues is whether cmd starts OpenCode on the newest conversation of its folder, whoever's it is
+---(--continue, -c). It does so beside a --session too (read on 2.5.1).
+---@param cmd string[]
+---@return boolean
+function M.continues(cmd) return read(cmd).continues end
 
 ---folder is the folder an OpenCode started as cmd in cwd works in: cwd, or the one cmd names as its
 ---directory. nil when cmd doesn't show which: a word after an option that isn't known here may be the
@@ -222,23 +242,10 @@ local ALONE = { [M.FLAG] = true, ["--auto"] = true, ["--continue"] = true, ["-c"
 ---@return string|nil
 function M.folder(cmd, cwd)
   if not cmd or not cmd[1] then return cwd end
-  local named, unknown, ended
-  local i = program(cmd) + 1
-  while i <= #cmd do
-    local a = cmd[i]
-    if ended or not option(a) then
-      if named or unknown then return nil end
-      named = a
-    elseif a == "--" then
-      ended, unknown = true, false
-    elseif TAKES[a] then
-      i, unknown = i + 1, false
-    else
-      unknown = not ALONE[a] and not a:find("=", 1, true)
-    end
-    i = i + 1
-  end
+  local said = read(cmd)
+  local named = said.words[1]
   if not named then return cwd end
+  if said.unsure or #said.words > 1 then return nil end
   local dir = named:sub(1, 1) == "/" and named or (cwd .. "/" .. named)
   return vim.fn.isdirectory(dir) == 1 and dir or nil
 end

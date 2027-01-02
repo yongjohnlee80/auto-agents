@@ -763,8 +763,9 @@ local function dispatch(input)
       if not n or not new_name then
         emit({ "agent rename: usage 'agent rename <slot> <new-name>'" })
       else
-        local ok = require("auto-agents").rename_slot(n, new_name)
+        local ok, why = require("auto-agents").rename_slot(n, new_name)
         emit({ ok and ("Renamed slot " .. n .. " → " .. new_name)
+                  or why and ("agent rename: " .. why)
                   or ("Slot " .. n .. " has no bootstrap entry to rename") })
       end
     elseif sub == "send" then

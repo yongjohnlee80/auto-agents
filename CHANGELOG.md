@@ -4,6 +4,12 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+- **Two agents can't have one name.** An agent's name is its codename, and its crew session, its mail
+  and its folder go by it. `agent add`, `agent edit` and `agent rename` refuse a name or a title that
+  another slot has, whatever its case. In a roster file edited by hand, the agent in the higher slot
+  doesn't start (or the one that isn't running yet), and the message names the other slot.
+  An agent holds its name from the moment it starts until it ends: after a rename the old name is
+  free only once the agent has been started again.
 - **An OpenCode agent started with `--continue` says so when it shares its folder.** `--continue` (or
   `-c`) opens the folder's newest conversation, whoever's it is: another agent's in the same folder,
   one it has open at the time. The agent starts as its command says, and one notice names the other
