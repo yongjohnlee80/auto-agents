@@ -164,7 +164,7 @@ do
   runs, errors = start(4)
   ok("[4] the higher doesn't, with one error that names both slots and what to do", not runs and #errors == 1
     and errors[1]:find("slot 4 did not start: slot 2 is called Zen too", 1, true) ~= nil and errors[1]:find("agent rename 4", 1, true) ~= nil, vim.inspect(errors))
-  aa.state.slot_terminals[2]:kill()
+  if aa.state.slot_terminals[2] then aa.state.slot_terminals[2]:kill() end
   ok("[4] nor while the lower one isn't running", not start(4))
   ok("[4] renamed, it starts", aa.rename_slot(4, "ichigo") and start(4))
 end
@@ -180,14 +180,15 @@ do
   rows[1].name = "gold"
   ok("[5] nor when the one that runs was renamed since: it goes on under the name it has", not start(2))
   aa.state.slot_terminals[4]:kill()
+  aa.state.focused_slot = 2 -- else opening the panel starts slot 4 again, under its new name
   ok("[5] once that one has ended, it starts", start(2))
 end
 
 -- [6] no names
 do
-  roster({ { slot = 1 }, { slot = 2 }, { slot = 3, name = "" } })
+  roster({ { slot = 1 }, { slot = 2 }, { slot = 3, name = "" }, { slot = 4, name = "" } })
   aa.state.focused_slot = 1
-  ok("[6] agents with no name start, however many", start(1) and start(2) and start(3), vim.inspect(notices[#notices]))
+  ok("[6] agents with no name start, however many", start(1) and start(2) and start(3) and start(4), vim.inspect(notices[#notices]))
 end
 
 vim.fn.delete(work, "rf")
