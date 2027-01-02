@@ -895,48 +895,20 @@ end
 ---agent anywhere gets its crew session and its mail.
 M.NO_WORKSPACE = ""
 
----deliver_job types a fallback job into its recipient's terminal, once (auto-agents.fallback, keyed
----by the job's id: a job offered again, by this run or after a restart, is never typed twice), and
----calls done(outcome, why) once what came of it is settled, its Enter's decision included. The text
----is the daemon's, which names the sender and how to answer it, since a withdrawn delivery takes no
----reply. outcome is what mail.fallback_done takes ("delivered": typed and sent; "typed_not_sent":
----in the input, left for the user's Enter; "unknown", with why: nothing typed), or "waits" when
----nothing was typed because the agent shows the user a prompt (reported to no one: the lease lapses
----and the job comes again).
----@param job table mail.fallbacks' job: id, codename, from, text, message
----@param type_once fun(codename: string, key: string, text: string, opts: table): boolean, string|nil, string|nil
----@param done fun(outcome: string, why: string|nil)
-function M.deliver_job(job, type_once, done)
-  type_once(job.codename, job.id, job.text, { guard = true, done = function(ok, why, how)
-    if how == "waits" then return done("waits", why) end
-    if not ok then return done("unknown", why) end
-    if how == "typed_not_sent" then return done("typed_not_sent") end
-    done("delivered")
-  end })
-end
-
----take_job delivers one job and reports it; the user is told of every outcome.
+---take_job ends a fallback job that a daemon before AutoDoc v0.3.25 offers, which a host was to type
+---into its agent's terminal: nothing is typed (auto-agents.hand). The user is told, once for a job, and
+---it is reported "unknown": that is no delivery. A later daemon gives no host a job to type.
+---@param st table
+---@param job table mail.fallbacks' job: id, lease, codename, from, text
 local function take_job(st, job)
-  local scope, run, epoch = st.scope, st.run, st.epoch -- the job's lease is theirs, whenever done answers
-  M.deliver_job(job, st.type_once, function(outcome, why)
-    if not live(st) then return end -- released or stopped meanwhile: the lease lapses with it
-    if outcome == "waits" then
-      st.log(("%s's fallback job %s waits: %s"):format(job.codename, job.id, why or "a prompt is open"))
-      return -- no report: its lease lapses and the daemon offers it again
-    end
-    if outcome == "typed_not_sent" then
-      st.notify(("AutoDoc's message from %s is typed into %s's terminal but not sent: press Enter there to send it")
-        :format(tostring(job.from), job.codename), vim.log.levels.WARN)
-    elseif outcome == "delivered" then
-      st.notify(("%s couldn't be woken: AutoDoc's message from %s was typed into its terminal"):format(job.codename,
-        tostring(job.from)), vim.log.levels.INFO)
-    else
-      st.notify(("AutoDoc couldn't give %s the message from %s (%s), so send it there yourself:\n%s")
-        :format(job.codename, tostring(job.from), why or "?", tostring(job.text)), vim.log.levels.WARN)
-    end
-    -- a report the daemon doesn't take is answered again from the kept key when the job comes back
-    st.session.call("mail.fallback_done", { scope, run, epoch, job.id, job.lease, outcome }, function() end)
-  end)
+  local scope, run, epoch = st.scope, st.run, st.epoch -- the job's lease is theirs
+  if not st.told[job.id] then
+    st.told[job.id] = true
+    local kind
+    for h in pairs(st.handles) do if h.codename == job.codename then kind = h.kind end end
+    st.notify(require("auto-agents.hand").waiting(job, kind), vim.log.levels.WARN)
+  end
+  st.session.call("mail.fallback_done", { scope, run, epoch, job.id, job.lease, "unknown" }, function() end)
 end
 
 ---takes_fallbacks is whether the daemon serves this host fallback jobs.
@@ -1215,8 +1187,8 @@ function M.defer(opts)
   return h
 end
 
--- AGY_PROMPT_WAIT_MS is how long after an agy slot joins its bridge has to register before its
--- launch prompt is typed into it once.
+-- AGY_PROMPT_WAIT_MS is how long after an agy slot joins its bridge has to register before the user
+-- is told that it hasn't.
 M.AGY_PROMPT_WAIT_MS = 20000
 
 -- run_after runs h's after-steps for its session, once per session: never before it has one, so
@@ -1228,9 +1200,10 @@ local function run_after(st, h)
   for _, argv in ipairs(h.after or {}) do st.run_step(argv, h) end
 end
 
--- agy_bridge_check types an agy slot's launch prompt once for session s when, AGY_PROMPT_WAIT_MS
--- after it joined, its bridge has registered no endpoint: the prompt it started with ran before its
--- session existed. Only agy; a Claude or Codex slot is never typed into.
+-- agy_bridge_check tells the user, once for session s, when an agy slot's bridge has registered no
+-- endpoint AGY_PROMPT_WAIT_MS after it joined: the prompt it started with ran before its session
+-- existed, or agy asks something first. Until the bridge runs nothing wakes the agent for its mail. It
+-- isn't told for the user: what agy shows may be that question (auto-agents.hand).
 local function agy_bridge_check(st, h, s)
   if h.kind ~= "agy" or type(h.agy_prompt) ~= "string" or h.agy_prompt == "" then return end
   st.after(M.AGY_PROMPT_WAIT_MS, function()
@@ -1239,7 +1212,8 @@ local function agy_bridge_check(st, h, s)
       if err or _s ~= st or h.ended or h.session ~= s then return end
       for _, e in ipairs(type(res) == "table" and res or {}) do
         if type(e) == "table" and e.codename == h.codename and e.scope == st.scope and e.why == "no_endpoint" then
-          st.type_once(h.codename, "agy-bridge:" .. s.id, h.agy_prompt)
+          st.notify(("%s's mail bridge isn't running, so mail doesn't wake it yet. It may be showing a question: once that is answered, ask it to do this: %s")
+            :format(h.codename, require("auto-agents.hand").line(h.agy_prompt)), vim.log.levels.WARN)
           return
         end
       end
@@ -1436,10 +1410,7 @@ function M.setup(opts)
     end,
     -- the log of what a join did: never a second notice
     log = opts.log or function(msg) pcall(function() require("auto-agents.log").info("crew", msg) end) end,
-    -- the fallback's jobs, typed into their agents' terminals once each (auto-agents.fallback)
-    type_once = opts.type_once or function(codename, key, text, topts)
-      return require("auto-agents.fallback").type_once(codename, key, text, topts)
-    end,
+    told = {}, -- the fallback jobs the user was told of (take_job)
     -- the crew send's verb call, from inside the todo notifier's daemon.run (crew_send)
     rpc = opts.rpc or function(method, params) return require("auto-core.todo.daemon").rpc(method, params) end,
   }

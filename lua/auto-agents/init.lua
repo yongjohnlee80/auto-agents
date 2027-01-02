@@ -5,7 +5,7 @@ require("auto-agents.types")
 
 local M = {}
 
-M.version = "0.4.8"
+M.version = "0.4.9"
 
 -- Slot stratification (post-v0.1.24 flat-slot refactor). Slot 0 is
 -- admin; slots 1..MAX_SLOT are main agents in the right panel. There
@@ -380,7 +380,7 @@ function M.setup(opts)
   -- diff-review — runs whether or not the MCP bridge is enabled.
   install_resize_hooks()
 
-  -- The command verbs (peek, say, diff_queue, todos.*, review.*) on auto-core's command registry
+  -- The command verbs (peek, diff_queue, todos.*, review.*) on auto-core's command registry
   -- (auto-core.commands), which the editor socket, admin `run` and :AutoAgentsTodos serve.
   local ok_cmds, cmds_err = pcall(function() require("auto-agents.commands").register_every() end)
   if not ok_cmds then
@@ -971,7 +971,7 @@ local function start_main_slot_terminal(slot, winid)
           vim.notify(("%s: %s"):format(spec.name, n), vim.log.levels.WARN, { title = "auto-agents" })
         end
         crew_session.after = crew.after_argv(setup, bin, os.time() - 2) -- run once it has started and has a session
-        -- agy's launch prompt, typed once at its join when its bridge never registered (crew.defer)
+        -- agy's launch prompt, told to the user when its bridge never registered (crew.defer)
         if kind == "agy" then
           for i, a in ipairs(setup.argv) do
             if a == "-i" and type(setup.argv[i + 1]) == "string" then crew_session.agy_prompt = setup.argv[i + 1] end
@@ -1338,8 +1338,7 @@ function M.restart_slot(slot)
   vim.schedule(function() M.focus_slot(slot) end)
 end
 
----Attach files to an agent slot — sends file paths via stdin so the
----agent has them as context. If `paths` is empty, queries the active
+---Attach files to an agent slot: its paths, handed to the agent (auto-agents.hand). If `paths` is empty, queries the active
 ---tree explorer (neo-tree, oil, etc.) via integrations/tree.lua and
 ---uses whatever's selected/under-cursor there.
 ---@param slot integer
@@ -1356,11 +1355,10 @@ function M.attach_slot(slot, paths)
     end
     paths = files
   end
-  local text = table.concat(paths, " ")
-  local ok = M.send_slot(slot, text)
+  local ok, why = require("auto-agents.hand").to_agent(slot, { subject = "Files to look at", body = table.concat(paths, "\n") })
   if not ok then
-    logger.warn("attach", "send to slot " .. slot .. " failed (no running agent?)")
-    return false, "slot " .. slot .. " has no running agent or send failed"
+    logger.warn("attach", why)
+    return false, why
   end
   return true, nil
 end
@@ -1414,156 +1412,6 @@ function M.task_list(slot)
   local entry = bootstrap_entry(slot)
   if not entry or not entry.tasks then return {} end
   return entry.tasks
-end
-
----Send `text` to the agent's stdin via `nvim_chan_send`. Works for both
----main slots (native terminal) and sub-float slots (snacks terminal).
----
----By default the body is wrapped in bracketed-paste markers
----(`ESC[200~ ... ESC[201~`) so the receiving TUI routes the text to
----its main chat input rather than whatever input the agent has
----*currently* focused — an open `@`-mention picker, slash-command
----autocomplete, fuzzy file picker, or the agent's own modal prompt.
----Without bracketed paste the chan_send is interpreted as keystrokes
----and lands wherever focus happens to be (the bug that made wakes
----disappear into Codex pickers in early comms-1 testing). Modern TUIs
----(Claude Code, Codex, Gemini CLI) honor bracketed paste; set
----`opts.bracketed_paste = false` to skip the wrapping for legacy
----TUIs that misrender the markers as literal text.
----
----Optional `opts.submit = true` follows the body with a deferred CR
----(`"\r"`) after `opts.submit_delay_ms` (default 60ms). The split is
----deliberate: most TUI agents (Claude Code included) treat a single
----chan_send containing body+CR as a paste and DON'T submit, while a
----separate CR keypress after a short delay is interpreted as the user
----hitting Enter. Without the delay the second chan_send races the
----first and the agent often eats the CR. The CR is sent OUTSIDE the
----bracketed-paste envelope on purpose — paste itself doesn't submit,
----the trailing CR keystroke does.
----@param slot integer
----@param text string
----@param opts table?  -- { submit = boolean, submit_delay_ms = integer, bracketed_paste = boolean }
----@return boolean ok
-function M.send_slot(slot, text, opts)
-  if not text or text == "" then return false end
-  if slot < 1 or slot > M.MAX_SLOT then return false end
-  local term = M.state.slot_terminals[slot]
-  if not term or not term:is_alive() or not term.send then return false end
-
-  -- Per-kind composer quirks. Resolve once: same lookup powers both
-  -- the leading-`[` dodge AND v0.2.30 Phase 7's codex Esc-CR submit
-  -- (see below).
-  local slot_kind
-  do
-    local cfg = M.state.config
-    if cfg and cfg.agents and cfg.agents.bootstrap then
-      for _, e in ipairs(cfg.agents.bootstrap) do
-        if e.slot == slot then slot_kind = e.kind; break end
-      end
-    end
-  end
-  local is_codex = slot_kind == "codex"
-
-  -- Codex composer treats a leading `[` as a bracketed/queued entry and
-  -- refuses to auto-submit until the user manually hits ESC + ENTER —
-  -- bracketed-paste wrapping doesn't suppress this. Force-prefix any
-  -- leading `[…]` body bound for a codex slot with `ATTENTION: ` so the
-  -- composer accepts it as normal input. claude/antigravity composers
-  -- don't share this behavior — leave their text untouched.
-  if is_codex and text:sub(1, 1) == "[" then
-    text = "ATTENTION: " .. text
-  end
-
-  local payload = text
-  if not (opts and opts.bracketed_paste == false) then
-    payload = "\27[200~" .. text .. "\27[201~"
-  end
-  if not term:send(payload) then return false end
-  if opts and opts.submit then
-    local delay = opts.submit_delay_ms or 60
-    -- Submit keystroke sequence. v0.2.45 (follow-up #1): bare Enter
-    -- for EVERY kind. Previously codex defaulted to `Esc` + `Enter`
-    -- (Esc closing a composer picker so the Enter submits). But
-    -- when codex is mid-generation that Esc CANCELS the work — a
-    -- recurring interrupt the user asked us to stop. The leading-
-    -- `[` codex bracketed-entry hazard (the original reason Esc was
-    -- introduced, v0.2.30 Phase 7) is handled upstream by prefixing
-    -- such payloads (e.g. the wake nudge's `ATTENTION:`), so the
-    -- Esc is no longer load-bearing for the common path. A caller
-    -- that genuinely needs the old behavior can still opt in with
-    -- `opts.submit_keys = { "<Esc>", "<CR>" }`. The bytes are sent
-    -- as discrete keypresses with an inter-key delay (sending
-    -- `\27\r` as one chunk read as Alt+Enter — the v0.2.33 report).
-    local submit_keys = opts.submit_keys or { "<CR>" }
-    local inter_delay = opts.inter_key_delay_ms or 30
-    local function press_seq(i)
-      if i > #submit_keys then return end
-      if not (term and term.is_alive and term:is_alive() and term.send) then return end
-      M.send_keypress(slot, submit_keys[i])
-      if i < #submit_keys then
-        vim.defer_fn(function() press_seq(i + 1) end, inter_delay)
-      end
-    end
-    vim.defer_fn(function() press_seq(1) end, delay)
-  end
-  return true
-end
-
----Map of symbolic key names to the byte sequences a terminal sends
----for those keypresses. Exposed on M so callers and tests can
----inspect / extend it. Add a binding by mutating
----`M.KEY_BYTES[name] = "<bytes>"`.
-M.KEY_BYTES = {
-  ["<CR>"]    = "\r",
-  ["<Enter>"] = "\r",
-  ["<Esc>"]   = "\27",
-  ["<Tab>"]   = "\t",
-  ["<BS>"]    = "\b",
-  ["<Space>"] = " ",
-  ["<C-a>"]   = "\1",
-  ["<C-b>"]   = "\2",
-  ["<C-c>"]   = "\3",
-  ["<C-d>"]   = "\4",
-  ["<C-e>"]   = "\5",
-  ["<C-k>"]   = "\11",
-  ["<C-l>"]   = "\12",
-  ["<C-n>"]   = "\14",
-  ["<C-p>"]   = "\16",
-  ["<C-u>"]   = "\21",
-  ["<C-w>"]   = "\23",
-  -- Arrow keys (CSI sequences). Most TUIs accept either CSI or
-  -- application-mode forms; CSI is more portable.
-  ["<Up>"]    = "\27[A",
-  ["<Down>"]  = "\27[B",
-  ["<Right>"] = "\27[C",
-  ["<Left>"]  = "\27[D",
-  ["<Home>"]  = "\27[H",
-  ["<End>"]   = "\27[F",
-}
-
----Send a single symbolic keypress to a slot's TUI. Unlike
----`send_slot` (which wraps body text in bracketed-paste markers
----and is meant for delivering chunks of input text), this sends
----the raw byte sequence the terminal would generate for the named
----key — discrete keypress, not pasted content. Use it when you
----need the agent's TUI to see a real keyboard event (e.g. Enter to
----submit, Esc to dismiss a picker, Ctrl+C to interrupt).
----
----`key` is a vim-style key name (`<CR>`, `<Esc>`, `<C-c>`, ...) —
----see `M.KEY_BYTES` for the recognized set. If `key` isn't in the
----table, it's sent as-is (so callers can pass literal byte
----sequences like `"\27[13;1u"` for kitty-keyboard-protocol Enter
----without needing to extend the table).
----@param slot integer
----@param key  string
----@return boolean ok
-function M.send_keypress(slot, key)
-  if slot < 1 or slot > M.MAX_SLOT then return false end
-  local term = M.state.slot_terminals[slot]
-  if not term or not term:is_alive() or not term.send then return false end
-  local bytes = M.KEY_BYTES[key] or key
-  if not term:send(bytes) then return false end
-  return true
 end
 
 ---Sorted list of slot numbers that have a bootstrap entry (i.e. the
@@ -1898,9 +1746,7 @@ end
 ---readable file yet (a brand-new `:edit foo` not saved) — fall back to
 ---**inline fenced contents** (size-capped) so the agent still gets
 ---something actionable; when there is an intended-but-absent path we
----name it without implying a disk source exists. The body never starts
----with `[` (send_slot's codex leading-`[` hazard), so it submits
----cleanly on every kind.
+---name it without implying a disk source exists.
 ---@param bufnr integer
 ---@param abspath string?   -- absolute path, or nil for an unnamed buffer
 ---@param modified boolean  -- buffer has unsaved changes
@@ -1979,8 +1825,7 @@ end
 ---ADR-0045 — `<leader>ab` operator-push: hand the current editor buffer
 ---to a live agent slot with an optional instruction. Mirrors the
 ---auto-finder `todos.assign` (`A`) two-step UX (pick agent → instruct),
----but delivers via `send_slot` (immediate TUI push) like the other
----operator pickers.
+---and hands it over as the other operator pickers do (auto-agents.hand).
 ---
 ---The target buffer is captured at invocation (before `vim.ui.select`
 ---steals focus). Non-file buffers (terminals / agent panels / prompts)
@@ -1995,7 +1840,7 @@ function M.send_buffer_picker(bufnr, winid)
   winid = winid or vim.api.nvim_get_current_win()
   if not vim.api.nvim_buf_is_valid(bufnr) then
     require("auto-agents.log").notify("no valid buffer to send",
-      { level = "warn", component = "send_slot" })
+      { level = "warn", component = "send_buffer" })
     return
   end
   -- Normal editor file buffers only: `buftype == ""`. Everything else
@@ -2009,14 +1854,14 @@ function M.send_buffer_picker(bufnr, winid)
   if buftype ~= "" then
     require("auto-agents.log").notify(
       "current buffer is not a normal file buffer (buftype=" .. buftype .. ")",
-      { level = "warn", component = "send_slot" })
+      { level = "warn", component = "send_buffer" })
     return
   end
 
   local items = _refresh_picker_items()
   if #items == 0 then
     require("auto-agents.log").notify("no live agent slots to target",
-      { level = "warn", component = "send_slot" })
+      { level = "warn", component = "send_buffer" })
     return
   end
 
@@ -2037,13 +1882,13 @@ function M.send_buffer_picker(bufnr, winid)
       local body = _build_send_buffer_body(bufnr, abspath, modified, instruction, ref)
       if not body then
         require("auto-agents.log").notify("failed to build buffer-send prompt",
-          { level = "error", component = "send_slot" })
+          { level = "error", component = "send_buffer" })
         return
       end
-      local ok = M.send_slot(choice.slot, body, { submit = true })
+      local subject = "Work on " .. (abspath and vim.fs.basename(abspath) or "a buffer")
+      local ok, why = require("auto-agents.hand").to_agent(choice.slot, { subject = subject, body = body })
       if not ok then
-        require("auto-agents.log").notify("send_slot failed for slot " .. choice.slot,
-          { level = "error", component = "send_slot" })
+        require("auto-agents.log").notify(why, { level = "error", component = "send_buffer" })
       end
     end)
   end)
@@ -2224,7 +2069,7 @@ end
 ---Forward selected text (visual mode) or clipboard (normal mode) to a live agent
 ---slot with an optional instruction. Displays prompt with a 15-20 char preview,
 ---toggles the agent panel into view if not already open, focuses the agent,
----and types the structured payload into the agent's terminal (send_slot).
+---and hands the structured payload over (auto-agents.hand).
 ---@param opts table?  -- optional overrides for testing/programmatic use
 function M.forward_text_picker(opts)
   -- Copied, not mutated: callers (the smoke driver among them) reuse their
@@ -2277,18 +2122,23 @@ function M.forward_text_picker(opts)
         return
       end
 
-      -- INJECT DIRECTLY into the agent's terminal, exactly as
-      -- `send_buffer_picker` (<leader>ab) does: a human handing a selection
-      -- to an agent they are looking at means "deal with this now", so the
-      -- text goes in front of the agent, never into mail it would have to
-      -- notice, read and answer (Johno, 2026-09-07).
-      local sent = M.send_slot(choice.slot, body, { submit = true })
+      -- NOTE: until v0.4.9 this was typed into the agent's terminal with an Enter, so that it was
+      -- dealt with at once. What the terminal shows may be a question, which the text or the Enter
+      -- answers; the user's mail wakes the agent for it all the same (auto-agents.hand).
+      local sent, why = require("auto-agents.hand").to_agent(choice.slot, { subject = "From " .. tostring(payload.source or "Neovim"), body = body })
       if not sent then
-        require("auto-agents.log").notify("forward_text delivery failed for slot " .. tostring(choice.slot),
-          { level = "error", component = "forward_text" })
+        require("auto-agents.log").notify(why, { level = "error", component = "forward_text" })
       end
     end)
   end)
+end
+
+---The name of slot's agent, nil for a slot the roster doesn't hold.
+---@param slot integer
+---@return string|nil
+function M.slot_name(slot)
+  local entry = bootstrap_entry(slot)
+  return entry and type(entry.name) == "string" and entry.name ~= "" and entry.name or nil
 end
 
 ---Resolve an agent slot from its name. Returns nil if no bootstrap

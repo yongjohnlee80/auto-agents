@@ -265,30 +265,19 @@ ok("agent receives the user's request-change reason verbatim",
 ok("M empties the queue when it was the only entry",
    #queue.get_pending() == 0)
 
--- Drain the previous M handler's 150ms-deferred send_slot call
--- against the still-real send_slot before installing the mock — the
--- previous test's defer is harmless (real send_slot fails silently
--- since slot_terminals[1] isn't a live agent), but if we don't wait
--- it out it'll fire AFTER we install the mock and pollute the second
--- test's captures.
-vim.wait(220)
-
--- Second channel: M should also inject "REQUEST CHANGE: <reason>" into
--- the agent's terminal via auto-agents.send_slot with submit=true. We
--- mock send_slot to capture the call without needing a live terminal.
--- The M handler defers the send by 150ms (so Claude's TUI has time to
--- finish processing DIFF_REJECTED before we type), hence the wait.
+-- M also hands "REQUEST CHANGE: <reason>" to the agent that made the diff (auto-agents.hand).
 local aa = require("auto-agents")
-local saved_send_slot = aa.send_slot
-local send_captures = {}
-aa.send_slot = function(slot, text, opts)
-  table.insert(send_captures, { slot = slot, text = text, opts = opts })
+local hand = require("auto-agents.hand")
+local saved_to_agent = hand.to_agent
+local handed = {}
+hand.to_agent = function(slot, msg)
+  table.insert(handed, { slot = slot, subject = msg.subject, body = msg.body })
   return true
 end
 -- ADR-0046 D-C: the request-change reason routes to the diff's
 -- ATTRIBUTED author via aa.slot_for_name(agent_name) — NOT a
 -- focused_slot fallback. Mock slot_for_name so "jarvis" maps to slot 3
--- (the author) and assert send_slot routes there.
+-- (the author) and assert it is handed there.
 local saved_slot_for_name = aa.slot_for_name
 aa.slot_for_name = function(name) return (name == "jarvis") and 3 or nil end
 if not aa.state then aa.state = {} end
@@ -315,24 +304,47 @@ for _, km in ipairs(vim.api.nvim_buf_get_keymap(mf:bufnr("left"), "n")) do
   if km.lhs == "M" then m_handler = km.callback end
 end
 m_handler()
-vim.wait(250)  -- exceeds the 150ms M-handler defer
 
-ok("send_slot was invoked exactly once after M", #send_captures == 1)
-ok("send_slot routed to the ATTRIBUTED author's slot (not focused_slot)",
-   send_captures[1] and send_captures[1].slot == 3)
-ok("send_slot payload is prefixed with REQUEST CHANGE:",
-   send_captures[1] and send_captures[1].text == "REQUEST CHANGE: " .. injected_reason2)
-ok("send_slot was called with submit=true",
-   send_captures[1] and send_captures[1].opts and send_captures[1].opts.submit == true)
+ok("M hands the change over once", #handed == 1)
+ok("... to the ATTRIBUTED author's slot (not focused_slot)", handed[1] and handed[1].slot == 3)
+ok("... prefixed with REQUEST CHANGE:, the diff its subject",
+   handed[1] and handed[1].body == "REQUEST CHANGE: " .. injected_reason2 and handed[1].subject == "Change asked for: tab-m2")
 ok("M still rejected the diff (DIFF_REJECTED + reason)",
    m2_result and m2_result.content[1].text == "DIFF_REJECTED"
    and m2_result.content[2].text == injected_reason2)
 
--- ADR-0046 D-C: an UNATTRIBUTED diff must NOT inject into any slot —
--- no focused_slot fallback. slot_for_name returns nil → send_slot is
--- never called; the M handler refuses + notifies instead.
+-- A diff that an agent queued itself has the reason in its verdict's mail: handed over no second time.
+-- One whose originator no mail is sent to (queue.reject says so) is handed over as any other.
+local saved_daemon, saved_deps, left = package.loaded["auto-core.todo.daemon"], hand._deps, {}
+hand._deps = { notify = function() end, copy = function(t) left[#left + 1] = t; return "on the clipboard" end }
+for _, case in ipairs({
+  { "one with a verdict's mail of its own is handed nothing more", "agent:jarvis", true, 0 },
+  { "one from no agent's name is handed over", "someone", true, 1 },
+  { "one whose mail has no daemon to go by is handed over", "agent:jarvis", false, 1 },
+}) do
+  package.loaded["auto-core.todo.daemon"] = case[3] and { run = function(_, done) done(true, true) end } or nil
+  package.preload["auto-core.todo.daemon"] = not case[3] and function() error("no daemon") end or nil
+  handed = {}
+  queue.clear()
+  queue.enqueue({ agent_name = "jarvis", originator = case[2], file_path = "/tmp/m2b.lua", old_contents = "x",
+    new_contents = "y", tab_name = "tab-m2b", callback = function() end })
+  ui.open()
+  vim.wait(50)
+  mf = ui._test_get_mfloat()
+  for _, km in ipairs(vim.api.nvim_buf_get_keymap(mf:bufnr("left"), "n")) do
+    if km.lhs == "M" then m_handler = km.callback end
+  end
+  m_handler()
+  ok(case[1], #handed == case[4], vim.inspect(handed))
+end
+package.preload["auto-core.todo.daemon"] = nil
+package.loaded["auto-core.todo.daemon"] = saved_daemon
+
+-- ADR-0046 D-C: an UNATTRIBUTED diff goes to no slot, the focused one included: the user is told.
 aa.slot_for_name = function(_) return nil end
-send_captures = {}
+handed = {}
+local saved_notify, told = vim.notify, {}
+vim.notify = function(msg) told[#told + 1] = msg end
 queue.clear()
 local m3_result = nil
 queue.enqueue({
@@ -351,16 +363,18 @@ for _, km in ipairs(vim.api.nvim_buf_get_keymap(mf:bufnr("left"), "n")) do
   if km.lhs == "M" then m_handler = km.callback end
 end
 m_handler()
-vim.wait(250)
+vim.notify = saved_notify
 
-ok("ADR-0046 D-C: unattributed diff → send_slot NOT called (no focused fallback)",
-   #send_captures == 0, "send_captures=" .. tostring(#send_captures))
+ok("ADR-0046 D-C: an unattributed diff is handed to nobody (no focused fallback)", #handed == 0, vim.inspect(handed))
+ok("... and the user is told", vim.iter(told):any(function(m) return m:find("went to no one", 1, true) ~= nil end), vim.inspect(told))
+ok("... and what they typed is left to them", left[#left] == "REQUEST CHANGE: please rename the variable", vim.inspect(left))
 ok("ADR-0046 D-C: unattributed diff still rejected (DIFF_REJECTED)",
    m3_result and m3_result.content and m3_result.content[1]
    and m3_result.content[1].text == "DIFF_REJECTED")
 
 aa.slot_for_name = saved_slot_for_name
-aa.send_slot = saved_send_slot
+hand.to_agent = saved_to_agent
+hand._deps = saved_deps
 
 -- Empty input from the prompt cancels — verify no rejection fires.
 queue.clear()

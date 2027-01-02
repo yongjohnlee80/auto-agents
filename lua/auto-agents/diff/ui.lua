@@ -567,27 +567,9 @@ function M.open()
             update_preview()
           end
         end)
-        -- M (Modify): prompt for a user message, reject the diff with
-        -- that text as the reason, AND inject the same reason as a
-        -- follow-up prompt into the agent's terminal so the agent
-        -- actually iterates on the feedback. Two channels:
-        --   1. queue.reject(id, reason) → openDiff returns
-        --      DIFF_REJECTED + reason. (Claude Code's CLI currently
-        --      drops content[2] from this reply and surfaces only a
-        --      generic "user rejected" message to the agent, so on
-        --      its own this channel doesn't get the reason through.)
-        --   2. send_slot(slot, "REQUEST CHANGE: <reason>", { submit
-        --      = true }) → types the reason into the agent's TUI as
-        --      a normal user prompt, then a deferred CR submits it.
-        --      This is the channel that actually conveys the reason
-        --      today; channel 1 will start working when Claude Code
-        --      forwards content[2].
-        -- Slot resolution (ADR-0046 D-C): route to the diff's ATTRIBUTED
-        -- author via request_change_target(req.agent_name). If the diff is
-        -- unattributed (the name maps to no live slot), REFUSE + notify
-        -- rather than fall back to the focused slot — the focused slot is a
-        -- UI accident, not evidence of authorship, so injecting the request
-        -- there is the exact wrong-TUI misroute this ADR fixes.
+        -- M (Modify): prompt for a user message, reject the diff with that text as the reason, and
+        -- hand the reason to the agent that made it (auto-agents.hand): Claude Code drops the reason
+        -- from openDiff's answer and tells the agent only that the user rejected it.
         -- O (Open): drop the float and open the full-file native diff
         -- view for the currently-selected entry. Bound on every pane so
         -- the user can hit O without first jumping back to the list.
@@ -605,31 +587,22 @@ function M.open()
           if not req then return end
           vim.ui.input({ prompt = "REQUEST CHANGE: " }, function(input)
             if not input or input == "" then return end
-            queue.reject(req.id, input)
+            local mailed = queue.reject(req.id, input)
             render_left()
             update_preview()
-            -- Schedule the terminal injection so the openDiff
-            -- response has time to land + Claude's TUI returns to the
-            -- input prompt before we type into it. 150ms is plenty
-            -- for a local MCP round-trip + Claude's TUI redraw.
-            vim.defer_fn(function()
-              local slot = request_change_target(req.agent_name)
-              if not slot then
-                -- ADR-0046 D-C: unattributed diff → do NOT inject into
-                -- focused_slot (wrong-TUI misroute). Refuse + notify.
-                vim.notify(
-                  "auto-agents: diff is unattributed ("
-                    .. tostring(req.agent_name)
-                    .. ") — can't route the change request to an author. "
-                    .. "Open the author's TUI and paste it manually.",
-                  vim.log.levels.WARN)
-                return
-              end
-              local ok_aa, aa = pcall(require, "auto-agents")
-              if ok_aa then
-                aa.send_slot(slot, "REQUEST CHANGE: " .. input, { submit = true })
-              end
-            end, 150)
+            if mailed then return end -- a diff an agent queued itself: its verdict's mail has the reason
+            local slot = request_change_target(req.agent_name)
+            local body = "REQUEST CHANGE: " .. input
+            local handed, why = false, "the diff names no agent of this Neovim (" .. tostring(req.agent_name) .. ")"
+            if slot then -- ADR-0046 D-C: never the focused slot, which says nothing of who made the diff
+              handed, why = require("auto-agents.hand").to_agent(slot, {
+                subject = "Change asked for: " .. tostring(req.tab_name or req.file_path or "a diff"), body = body })
+            end
+            if not handed then
+              local where = require("auto-agents.hand").keep(body)
+              vim.notify(("auto-agents: the change you asked for went to no one: %s. Tell the diff's author yourself: it is %s")
+                :format(why, where), vim.log.levels.WARN)
+            end
           end)
         end)
       end

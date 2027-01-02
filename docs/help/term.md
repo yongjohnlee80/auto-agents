@@ -38,10 +38,13 @@ term send <N> <text...>
 ```
 
 Paste-safe stdin write. Splits the body and the `\r` (submit byte)
-across a 60ms defer so TUIs (codex, claude, prompt-toolkit, ratatui)
-classify the body as paste and the `\r` as a real keypress. Without
-the split, the trailing CR gets eaten as part of the paste event and
-the prompt isn't submitted.
+across a 60ms defer so a REPL that knows pastes takes the body as one
+and the `\r` as a real keypress. Without the split, the trailing CR gets
+eaten as part of the paste event and the line isn't submitted.
+
+**Don't run an agent's CLI in a playground terminal.** `term send` presses
+Enter, and that answers whatever the terminal is asking, a permission too.
+An agent belongs in a slot, where nothing is typed into it.
 
 If the slot has no terminal yet, one is opened first.
 
@@ -50,8 +53,8 @@ If the slot has no terminal yet, one is opened first.
 trailing CR — useful for staging a prompt the user will edit before
 hitting Enter.
 
-**Affects:** runtime stdin only. Useful for agents driving a build
-tool, REPL, or scratch shell.
+**Affects:** runtime stdin only. Useful for a build tool, a REPL or a
+scratch shell.
 
 ## list
 
@@ -97,8 +100,6 @@ automatically). Useful from a keymap when you want explicit control.
   hides every T-float (scoped — won't fight lazygit/lazysql or other
   snacks consumers; only T1..T4 with our marker are touched). Agent
   floats (slots 6–9) have their own auto-hide and are not affected.
-- **Agents can drive them**: `term send <N> <text>` is callable from
-  the admin DSL, the `:AutoAgentsTermSend` user cmd, and via
-  `require("auto-agents.term").send(slot, text)` from any lua. An
-  agent in slot 1 can dispatch a build command to T2 without leaving
-  its panel.
+- **You drive them**: `term send <N> <text>` in the admin slot,
+  `:AutoAgentsTermSend`, or `require("auto-agents.term").send(slot, text)`
+  from lua. No verb gives an agent `term send`.

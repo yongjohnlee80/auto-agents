@@ -157,7 +157,8 @@ end
 --- is): AutoDoc's inbox.send under this Neovim's claim, keyed by this Neovim's instance and the
 --- request's id, so a repeat is the same send (auto-agents.crew.crew_send, run in auto-core.todo.daemon.run). A no-op for entries
 --- without an originator (the MCP openDiff path replies via the coroutine callback). Best-effort:
---- the queue's resolution never waits on it; a send that fails is logged.
+--- the queue's resolution never waits on it. A send that fails is logged, and one that held a reason the
+--- user typed is told to them, the reason left on the clipboard (auto-agents.hand): nobody else has it.
 ---
 --- The mail: subject "diff verdict (accepted|rejected) for <tab>", body the verdict, its comment and
 --- the call's correlation id.
@@ -165,7 +166,7 @@ end
 --- @param req AutoAgentsDiffRequest
 --- @param verdict "accepted"|"rejected"
 --- @param comment string? Optional user-supplied reason (rejection comment, or "" on accept)
---- @return boolean started
+--- @return boolean started false: nothing was sent, and nobody was told of it
 local function emit_verdict(req, verdict, comment)
   local name = type(req.originator) == "string" and req.originator:match("^agent:([^:]+)") or nil
   if not name then return false end
@@ -189,7 +190,9 @@ local function emit_verdict(req, verdict, comment)
   daemon.run(function()
     return require("auto-agents.crew").crew_send(name, key, msg)
   end, function(ok, sent)
-    if not ok then warn(sent) elseif sent ~= true then warn(sent == nil and "no crew scope held" or tostring(sent)) end
+    if ok and sent == true then return end
+    warn((ok and sent == nil) and "no crew scope held" or sent)
+    if comment ~= nil and comment ~= "" then require("auto-agents.hand").unsent(name, comment, ok, sent) end
   end)
   return true
 end
@@ -226,9 +229,10 @@ end
 --- it as part of the tool result and can act on the feedback.
 --- @param id string
 --- @param reason string? Optional user-supplied rejection message
+--- @return boolean mailed whether a verdict's mail has the reason (or the user is told that it failed)
 function M.reject(id, reason)
   local req = M.get(id)
-  if not req or req.status ~= "pending" then return end
+  if not req or req.status ~= "pending" then return false end
 
   req.status = "rejected"
 
@@ -250,8 +254,9 @@ function M.reject(id, reason)
   -- A `diff_queue` entry's agent also gets the verdict as crew mail.
   -- The user comment (M) or the rejection placeholder (D, no input)
   -- is forwarded so the agent can iterate.
-  emit_verdict(req, "rejected", reason)
+  local mailed = emit_verdict(req, "rejected", reason)
   M.remove(id)
+  return mailed
 end
 
 --- Clear the entire queue (mostly for testing/cleanup).

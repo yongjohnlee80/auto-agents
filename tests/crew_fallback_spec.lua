@@ -1,27 +1,16 @@
 --- Tests for auto-agents.crew's part in AutoDoc's fallback (r15 P4): mail the crew couldn't get
 --- received in time comes back to this Neovim, the recipient's host, as jobs (mail.fallbacks),
---- each typed once into the recipient's terminal (auto-agents.fallback) and reported
+--- which it types nowhere (auto-agents.hand), tells the user of, and reported
 --- (mail.fallback_done). Run with:
 ---   nvim --headless -u NONE -l tests/crew_fallback_spec.lua
 ---
---- A fake autodoc.session answers as the test says; the typing is a fake type_once that, as the real
---- one, types a key once and answers true for a key typed before.
+--- A fake autodoc.session answers as the test says; what the user is told is caught.
 ---   [1] a daemon before protocol 42 is never asked for jobs
 ---   [2] a daemon of 42 is asked once the scope is held: scope, run token, epoch, the wait
----   [3] a job is typed into its codename's terminal, keyed by its id, the daemon's text as it is;
----       reported delivered under its lease; the user told; the next ask re-armed
----   [4] a job typed before (offered again: an earlier run typed it, its report lost) is reported
----       delivered, never typed twice
----   [5] a job that can't be typed is reported unknown, and the user is given its text
+---   [3] a job is typed nowhere: it is reported unknown, and the user is told whose mail waits
+---   [4] a job offered again (its report lost) is reported again, and told of once
+---   [5] the message of an agent that reads no mail, which the daemon has withdrawn, is shown to the user
 ---   [6] a daemon without the verb, or a lost epoch, ends the asking; any other failure asks again
----   [7] a job is typed guarded (the typing checks the agent's prompts); one whose agent shows the
----       user a prompt is not reported and the user not told, so its lease lapses; offered again
----       (tries 1) once the prompt has closed, it is typed and reported delivered
----   [8] a job left in the input for the user's Enter (prompts unreported) is reported
----       typed_not_sent, and the user told to press Enter there
----   [9] that job offered again (its report lost) is typed_not_sent again, never delivered, typed once
----   [10] a job is reported once its Enter is decided, under the lease it was taken with; one
----       settled after the crew stopped is not reported
 
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
@@ -45,7 +34,7 @@ local crew = require("auto-agents.crew")
 
 local function new_world(opts)
   opts = opts or {}
-  local w = { calls = {}, notices = {}, timers = {}, subs = {}, answer = {}, typed = {}, types = {} }
+  local w = { calls = {}, notices = {}, timers = {}, subs = {}, answer = {} }
   w.client = {
     can = function() return true end,
     hello = function() return { store_id = "store-1", protocol = opts.protocol or 42 } end,
@@ -72,33 +61,6 @@ local function new_world(opts)
     subscribe = function(topic, fn) w.subs[topic] = fn; return topic end,
     unsubscribe = function(topic) w.subs[topic] = nil end,
   }
-  -- the typing: typed[key] is a key typed before; type_err refuses the next one; prompt is what the
-  -- agent's prompt state makes of a guarded typing ("waits", "unreported" or nil: clear)
-  -- typed[key] is true (sent) or "typed_not_sent", what came of it, as the real key lines keep it.
-  -- Its done hears the outcome, as the real one's does once the Enter is decided.
-  w.type_once = function(codename, key, text, topts)
-    if w.defer then -- its Enter not yet decided: held until the cell settles it
-      w.defer = false
-      w.held = function() return w.type_once(codename, key, text, topts) end
-      return true
-    end
-    w.opts = topts
-    local function finish(ok, why, how)
-      if topts and topts.done then topts.done(ok, why, how) end
-      return ok, why, how
-    end
-    if w.typed[key] then return finish(true, nil, w.typed[key] == "typed_not_sent" and "typed_not_sent" or "sent") end
-    if w.type_err then return finish(false, w.type_err) end
-    local guard = topts and topts.guard
-    if guard and w.prompt == "waits" then return finish(false, codename .. " waits on the user's answer to a prompt", "waits") end
-    w.types[#w.types + 1] = { codename = codename, key = key, text = text }
-    if guard and w.prompt == "unreported" then
-      w.typed[key] = "typed_not_sent"
-      return finish(true, nil, "typed_not_sent")
-    end
-    w.typed[key] = true
-    return finish(true, nil, "sent")
-  end
   w.tick = function()
     local due = w.timers
     w.timers = {}
@@ -123,7 +85,6 @@ local function new_world(opts)
     notify = function(msg) w.notices[#w.notices + 1] = msg end,
     after = function(_, fn) w.timers[#w.timers + 1] = fn end,
     wait = function(_, cond) return cond() end,
-    type_once = w.type_once,
   }))
   return w
 end
@@ -161,17 +122,14 @@ do
   local w = new_world()
   w.jobs = { job("j1") }
   w.tick() -- the next ask brings the job
-  local t = w.types[1]
-  ok("[3] typed once into the codename's terminal, keyed by its id, the daemon's text as it is",
-    #w.types == 1 and t.codename == "gold" and t.key == "j1" and t.text == job("j1").text, vim.inspect(w.types))
   local d = done_of(w, "j1")
-  ok("[3] reported delivered under its lease, scope, run and epoch",
-    d ~= nil and d[1] == "autovim:alpha" and d[3] == 5 and d[5] == "lease-j1" and d[6] == "delivered", vim.inspect(d))
-  local told = false
-  for _, n in ipairs(w.notices) do
-    if n:find("gold", 1, true) and n:find("jarvis was typed", 1, true) then told = true end
-  end
-  ok("[3] the user is told", told, vim.inspect(w.notices))
+  ok("[3] reported unknown, which is no delivery, under its lease, scope, run and epoch",
+    d ~= nil and d[1] == "autovim:alpha" and d[3] == 5 and d[5] == "lease-j1" and d[6] == "unknown", vim.inspect(d))
+  local n = w.notices[#w.notices] or ""
+  ok("[3] the user is told whose mail waits, from whom, and that it may be at a question",
+    n:find("gold hasn't read its mail from jarvis", 1, true) ~= nil and n:find("may be showing a question", 1, true) ~= nil, n)
+  ok("[3] no key is named, and the daemon's text, which says how an agent answers, isn't shown",
+    n:find("Enter", 1, true) == nil and n:find("hello gold", 1, true) == nil, n)
   local before = #w.of("mail.fallbacks")
   w.tick()
   ok("[3] the next ask is re-armed off the answer", #w.of("mail.fallbacks") == before + 1)
@@ -179,96 +137,27 @@ end
 
 do
   local w = new_world()
-  w.typed.j2 = true -- an earlier run typed it, and its report was lost
-  w.jobs = { job("j2", 1) }
+  w.jobs = { job("j2") }
   w.tick()
-  local d = done_of(w, "j2")
-  ok("[4] a job typed before is reported delivered, never typed twice",
-    #w.types == 0 and d ~= nil and d[6] == "delivered", vim.inspect({ w.types, d }))
+  local told = #w.notices
+  w.jobs = { job("j2", 1) } -- its report was lost: offered again
+  w.tick()
+  local n = 0
+  for _, c in ipairs(w.of("mail.fallback_done")) do if c.params[4] == "j2" and c.params[6] == "unknown" then n = n + 1 end end
+  ok("[4] a job offered again is reported again, and the user told of it once", n == 2 and #w.notices == told and told > 0,
+    vim.inspect({ n, w.notices }))
 end
 
 do
   local w = new_world()
-  w.type_err = "no slot runs gold"
+  local cwd = vim.fn.tempname()
+  vim.fn.mkdir(cwd, "p")
+  crew.defer({ codename = "gold", kind = "generic", cwd = cwd, path = crew.context_path(cwd, "gold") })
   w.jobs = { job("j3") }
   w.tick()
-  local d = done_of(w, "j3")
-  local given = false
-  for _, n in ipairs(w.notices) do
-    if n:find("hello gold", 1, true) and n:find("no slot runs gold", 1, true) then given = true end
-  end
-  ok("[5] a job that can't be typed is reported unknown, the user given its text",
-    d ~= nil and d[6] == "unknown" and given, vim.inspect({ d, w.notices }))
-end
-
-do
-  local w = new_world()
-  w.prompt = "waits"
-  w.jobs = { job("j7") }
-  w.tick()
-  ok("[7] the job is typed guarded", type(w.opts) == "table" and w.opts.guard == true, vim.inspect(w.opts))
-  local told = false
-  for _, n in ipairs(w.notices) do if n:find("jarvis", 1, true) then told = true end end
-  ok("[7] an agent on a prompt: nothing typed, nothing reported, the user not told",
-    #w.types == 0 and done_of(w, "j7") == nil and not told, vim.inspect({ w.types, w.of("mail.fallback_done"), w.notices }))
-  w.prompt = nil
-  w.jobs = { job("j7", 1) } -- its lease lapsed: offered again
-  w.tick()
-  local d = done_of(w, "j7")
-  ok("[7] offered again once the prompt has closed: typed once, reported delivered",
-    #w.types == 1 and w.types[1].key == "j7" and d ~= nil and d[6] == "delivered", vim.inspect({ w.types, d }))
-end
-
-do
-  local w = new_world()
-  w.prompt = "unreported"
-  w.jobs = { job("j8") }
-  w.tick()
-  local d = done_of(w, "j8")
-  ok("[8] left for the user's Enter: reported typed_not_sent", #w.types == 1 and d ~= nil and d[6] == "typed_not_sent",
-    vim.inspect({ w.types, d }))
-  local told = false
-  for _, n in ipairs(w.notices) do
-    if n:find("gold", 1, true) and n:find("press Enter", 1, true) then told = true end
-  end
-  ok("[8] the user is told to press Enter there", told, vim.inspect(w.notices))
-end
-
-do
-  local w = new_world()
-  w.prompt = "unreported"
-  w.jobs = { job("j9") }
-  w.tick()
-  w.prompt = nil -- its prompts are reported now: what was typed is still what came of it
-  w.jobs = { job("j9", 1) }
-  w.tick()
-  local dones = {}
-  for _, c in ipairs(w.of("mail.fallback_done")) do if c.params[4] == "j9" then dones[#dones + 1] = c.params[6] end end
-  ok("[9] offered again after a lost report: typed_not_sent again, typed once",
-    #w.types == 1 and vim.deep_equal(dones, { "typed_not_sent", "typed_not_sent" }), vim.inspect({ w.types, dones }))
-  local told = 0
-  for _, n in ipairs(w.notices) do if n:find("press Enter", 1, true) then told = told + 1 end end
-  ok("[9] the user is told to press Enter each time", told == 2, vim.inspect(w.notices))
-end
-
-do
-  local w = new_world()
-  w.defer = true
-  w.jobs = { job("j10") }
-  w.tick()
-  ok("[10] a job whose Enter is still being decided is not reported yet", w.held ~= nil and done_of(w, "j10") == nil)
-  if w.held then w.held() end
-  local d = done_of(w, "j10")
-  ok("[10] ... reported once it is settled, under the lease it was taken with", d ~= nil and d[3] == 5
-    and d[5] == "lease-j10" and d[6] == "delivered", vim.inspect(d))
-  local w2 = new_world()
-  w2.defer = true
-  w2.jobs = { job("j10b") }
-  w2.tick()
-  crew.stop() -- the scope goes before the Enter is decided
-  if w2.held then w2.held() end
-  ok("[10] one settled after the crew stopped is not reported (its lease lapses)", done_of(w2, "j10b") == nil,
-    vim.inspect(w2.of("mail.fallback_done")))
+  local n = w.notices[#w.notices] or ""
+  ok("[5] for an agent that reads no mail the message is the user's, its text shown",
+    n:find("gold reads no mail", 1, true) ~= nil and n:find("hello gold", 1, true) ~= nil and n:find("\n", 1, true) == nil, n)
 end
 
 -- after a failure answer, how many more asks the next ticks make (the renewals keep ticking)

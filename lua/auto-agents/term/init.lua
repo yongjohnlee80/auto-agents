@@ -2,7 +2,8 @@
 ---
 ---These are shared floating shells — distinct from agent slots.
 ---The user keeps interactive REPLs / build watchers / scratch shells
----here; agents can dispatch commands into them via `term send <N>`.
+---here, and sends a command into one with `term send <N>`. They are no place for an agent's CLI:
+---send() presses Enter, whatever the terminal is asking.
 ---
 ---Persistence across `:cd` is the headline feature: snacks normally
 ---hashes its terminal id from `(cmd, cwd, env, count)`, so a worktree
@@ -13,8 +14,8 @@
 ---
 ---Adapted from the user's `utils/term_send.lua` (vendored under
 ---auto-agents now). The send() path preserves the paste-safe split
----(body via `chan_send`, then a 60ms-deferred `\r`) so TUIs treat
----the body as paste and the CR as a typed submit keypress.
+---(body via `chan_send`, then a 60ms-deferred `\r`) so a REPL takes
+---the body as a paste and the CR as a typed submit keypress.
 ---
 ---@module 'auto-agents.term'
 
@@ -186,9 +187,9 @@ function M.list()
 end
 
 ---Send `text` to slot N's stdin. Paste-safe split: writes the body,
----defers 60ms, then writes `\r` so TUIs (claude, codex, ratatui,
----prompt-toolkit) classify the body as paste and the CR as a typed
----submit keypress. Pass `opts.submit = false` to omit the trailing
+---defers 60ms, then writes `\r` so a REPL that knows pastes takes the
+---body as one and the CR as a typed submit keypress. The Enter answers
+---whatever the terminal asks: not for one that runs an agent's CLI. Pass `opts.submit = false` to omit the trailing
 ---CR (useful for staging a prompt the user finishes manually).
 ---
 ---@param slot integer

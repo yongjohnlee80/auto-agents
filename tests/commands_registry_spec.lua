@@ -51,7 +51,7 @@ local cmds = require("auto-agents.commands")
 local TODOS = { "todos.list", "todos.show", "todos.list_dirs", "todos.get_dir", "todos.add", "todos.update",
   "todos.status", "todos.assign", "todos.archive", "todos.remove", "todos.refresh", "todos.set_dir" }
 local REVIEW = { "review.create", "review.list", "review.show", "review.validate" }
-local ALL = vim.list_extend(vim.list_extend({ "peek", "say", "diff_queue" }, TODOS), REVIEW)
+local ALL = vim.list_extend(vim.list_extend({ "peek", "diff_queue" }, TODOS), REVIEW)
 
 local function listed()
   local by = {}
@@ -73,7 +73,7 @@ do
     if not by[name] then missing[#missing + 1] = name
     elseif by[name].owner ~= "auto-agents" then foreign[#foreign + 1] = name end
   end
-  ok("[1] all 19 verbs are registered", #ALL == 19 and #missing == 0, vim.inspect(missing))
+  ok("[1] all 18 verbs are registered, and none types into a slot", #ALL == 18 and #missing == 0, vim.inspect(missing))
   ok("[1] each is owned by auto-agents", #foreign == 0, vim.inspect(foreign))
   ok("[1] a handler is reached through the registry: peek refuses a bad slot",
     (function()
@@ -104,7 +104,7 @@ do
   local by = listed()
   ok("[2] only the todos module failed", failed["auto-agents.commands.todos"] ~= nil
     and failed["auto-agents.commands"] == nil and failed["auto-agents.commands.review"] == nil, vim.inspect(failed))
-  ok("[2] the other modules' verbs are registered", by.peek ~= nil and by.say ~= nil and by.diff_queue ~= nil
+  ok("[2] the other modules' verbs are registered", by.peek ~= nil and by.say == nil and by.diff_queue ~= nil
     and by["review.list"] ~= nil)
   ok("[2] no todos verb is registered", by["todos.list"] == nil)
   ok("[2] it was said once, naming the module", #errors == 1

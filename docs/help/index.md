@@ -12,7 +12,7 @@ opens the help file in the editor for browsing or hand-editing.
 | `kb`        | Show the project's primary KB (agents' KB)             |
 | `project`   | Per-project config (init/import/remove/list/show)      |
 | `resource`  | Per-slot grants (paths, cwd, manager designation)      |
-| `term`      | Playground terminals T1..T4 (shared user/agent shells) |
+| `term`      | Playground terminals T1..T4 (floating shells of your own) |
 | `config`    | Inspect / save / reset the active TOML                 |
 | `panel`     | Pin / clear / inspect the panel column width           |
 | `status`    | Slot state at a glance                                 |

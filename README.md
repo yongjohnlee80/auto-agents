@@ -214,7 +214,7 @@ work natively inside the middle and preview panes — they're not
 shadowed by the selection keys. The panel auto-closes when the queue
 drains.
 
-### Two channels for REQUEST CHANGE (`M`)
+### How a REQUEST CHANGE (`M`) reaches the agent
 
 `openDiff`'s response protocol returns a free-form text in
 `content[2]` of `DIFF_REJECTED`, which we populate with your reason.
@@ -222,13 +222,9 @@ That's the "right" channel, but **Claude Code's CLI currently drops
 `content[2]` and surfaces only a generic "user rejected" message to
 the agent**, so the reason wouldn't get through on its own.
 
-To deliver the feedback today, `M` also injects `"REQUEST CHANGE:
-<reason>"` into the owning agent's terminal as a follow-up user
-prompt via `auto-agents.send_slot(slot, body, { submit = true })`.
-The agent reads it on its main input loop and iterates. When upstream
-Claude Code eventually forwards `content[2]`, both channels carrying
-the same text becomes a benign duplicate — no editor-side changes
-needed.
+So `M` also hands `"REQUEST CHANGE: <reason>"` to the agent that made
+the diff, as your mail. An agent that queued the diff itself has the
+reason in its verdict's mail instead.
 
 See ADR 0012 in the KB for the full rationale.
 
@@ -373,7 +369,7 @@ of whatever the verb does, which is the shape worth avoiding rather than
 mirroring.
 
 Either side *may* register — the registry is shared, and this repo does
-both. Verbs registered here are `peek`, `say` and `diff_queue`
+both. Verbs registered here are `peek` and `diff_queue`
 (`auto-agents.commands`), the `todos.*` roster (`auto-agents.commands.todos`:
 ADR-0031 §5's 12 thin wrappers over AutoDoc's daemon, ADR 1791532020;
 ADR-0035's `todos.fire` and `todos.automation_set` went with automation, and
@@ -386,9 +382,19 @@ What matters is that a verb is registered **once**, and that the logic it
 needs lives in exactly one place. A thin wrapper with no logic of its own,
 like `todos.*`, carries no such risk.
 
-When the crew can't get a message to an agent (it isn't woken in time),
-AutoDoc hands it back to this Neovim, which types it into the agent's
-terminal once (`auto-agents.fallback`).
+### Nothing is typed into an agent
+
+auto-agents writes nothing into an agent's terminal and presses no key
+there. What the terminal shows can't be seen from outside: it may be a
+permission or a question with choices, which a paste or an Enter answers.
+
+- **What you hand an agent** (a buffer, a selection, a change to a diff,
+  `agent send`, `agent attach`) goes to it as your mail. It is woken for
+  it, and reads it when it is free.
+- **An agent that takes no mail** gets nothing. The text is on the
+  clipboard, and a notice says so: paste it where you see that it fits.
+- **An agent that doesn't read its mail** may be showing a question. A
+  notice says so; it reads its mail once that is answered.
 
 ## Help
 
@@ -495,10 +501,9 @@ term hide               # hide all four floats at once
 User commands: `:AutoAgentsTerm <sub>` and `:AutoAgentsTermSend <slot>
 <text>`. From lua: `require("auto-agents").term_send(slot, text)`.
 
-Agents can drive playground terminals from their own admin slot — the
-admin verb `term send <N> <text>` is callable inside any agent's
-session, so a manager agent can dispatch a build command to T2 without
-leaving its panel.
+Don't run an agent's CLI in a playground terminal: `term send` presses Enter,
+and that answers whatever the terminal is asking, a permission too. An agent
+belongs in a slot, where nothing is typed into it.
 
 Disable defaults with `opts.term = { enabled = false }`. Customize the
 F-keys with `opts.term.fkeys = { "<F1>", "<F2>", ... }`.
