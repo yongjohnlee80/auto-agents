@@ -4,6 +4,14 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+- **A slot whose agent is starting is not moved, swapped or removed.** Its terminal is put into the slot
+  it started in, and a running agent moved there meanwhile lost its own. The command says to try again
+  once the agent runs.
+- **The wizard looks at a name again when it saves.** A roster that changed while it was open could be
+  saved with one name twice. Nothing is saved then, and it says which slot has the name.
+
+## [v0.4.7] — 2027-01-02
+
 - **Two agents can't have one name.** An agent's name is its codename, and its crew session, its mail
   and its folder go by it. `agent add`, `agent edit` and `agent rename` refuse a name or a title that
   another slot has, whatever its case. In a roster file edited by hand, the agent in the higher slot

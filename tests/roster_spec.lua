@@ -14,6 +14,8 @@
 --   [6] slots with no name start, however many
 --   [7] a start that waits holds its name, whatever the roster says by then, and gives it up when it fails
 --   [8] the name that a renamed agent still goes by is not given to another until that one has ended
+--   [9] the wizard looks at the name again when it saves
+--   [10] a slot whose agent is starting is not moved, swapped or removed
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -251,6 +253,46 @@ do
   ok("[8] the agent's own slot may have it back", aa.rename_slot(2, "ana") and aa.rename_slot(2, "bob"))
   if aa.state.slot_terminals[2] then aa.state.slot_terminals[2]:kill() end
   ok("[8] once that agent has ended, it is free", aa.rename_slot(3, "ana") == true)
+end
+
+-- [9] the wizard's save
+do
+  roster({ { slot = 2, name = "zen" } })
+  local said, spec = {}, specs.agent("add", nil)
+  wizard.start(spec, function(l) vim.list_extend(said, l) end)
+  for _, a in ipairs({ "4", "generic", "ana", "" }) do wizard.feed(a) end
+  table.insert(aa.state.config.agents.bootstrap, { slot = 3, name = "Ana", kind = "generic", cmd = { "cat" } }) -- by another hand
+  for _ = 1, 30 do
+    if not wizard.is_active() then break end
+    wizard.feed("")
+  end
+  local text = table.concat(said, "\n")
+  ok("[9] a name that another slot got meanwhile is not saved", not wizard.is_active() and at(4) == nil
+    and text:find("! slot 3 is called ana already", 1, true) ~= nil and text:find("nothing saved", 1, true) ~= nil, text)
+end
+
+-- [10] slots while one is starting
+do
+  roster({ { slot = 2, name = "ana" }, { slot = 3, name = "ichigo" } })
+  aa.state.focused_slot = 3
+  start(3)
+  local running, tried = aa.state.slot_terminals[3], {}
+  aa.state.focused_slot = 2
+  meanwhile = function()
+    for name, f in pairs({
+      ["moved"] = function() return aa.move_slot(2, 4) end,
+      ["swapped"] = function() return aa.move_slot(3, 2, true) end,
+      ["removed"] = function() return aa.remove_slot(2) end,
+    }) do tried[name] = { f() } end
+  end
+  local runs = start(2)
+  for _, name in ipairs({ "moved", "swapped", "removed" }) do
+    local got = tried[name] or {}
+    ok(("[10] a slot whose agent is starting is not %s"):format(name), got[1] == false and tostring(got[2]):find("slot 2's agent is starting", 1, true) ~= nil, vim.inspect(got))
+  end
+  ok("[10] and both agents are where they were", runs and aa.state.slot_terminals[3] == running and running:is_alive()
+    and (at(2) or {}).name == "ana" and (at(3) or {}).name == "ichigo")
+  ok("[10] once it runs, they may be", aa.move_slot(3, 2, true) and (at(2) or {}).name == "ichigo" and aa.remove_slot(3) and at(3) == nil)
 end
 
 vim.fn.delete(work, "rf")

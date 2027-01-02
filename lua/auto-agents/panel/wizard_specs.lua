@@ -287,6 +287,15 @@ function M.agent(mode, slot)
     banner = title,
     steps = steps,
     on_complete = function(values, emit)
+      -- The roster may have changed since the name was given: it is looked at once more.
+      for _, field in ipairs({ "name", "title" }) do
+        local free, why = its_own(field)(values[field], values)
+        if not free then
+          emit({ "", "! " .. why, "  nothing saved: agent " .. mode .. " again", "" })
+          return
+        end
+      end
+
       -- When an agent type changes, clear its custom cmd override unless the
       -- user explicitly re-entered one (which values.cmd captures).
       local cmd = values.cmd
