@@ -212,7 +212,6 @@ assert(crew.setup({
   after = function(_, fn) timers[#timers + 1] = fn end,
   run_step = function() end,
   log = function() end,
-  type_once = function() return true end,
   wait = function(_, cond) return cond() end,
 }))
 subs["autodoc.session:connected"]({})

@@ -195,7 +195,6 @@ end
 ---function — no side effects — exposed as `M._parse_run_args` for
 ---tests. Per-verb positional shortcuts:
 ---  * `peek <slot> [lines]`   → { slot, lines? }
----  * `say  <slot> <text...>` → { slot, text }
 ---  * any other verb          → generic `k=v` parsing with
 ---      auto-coercion (number / true / false / string)
 ---@param cmd_name string
@@ -206,13 +205,6 @@ local function _parse_run_args(cmd_name, toks)
   if cmd_name == "peek" then
     args.slot = tonumber(toks[3])
     if toks[4] then args.lines = tonumber(toks[4]) end
-  elseif cmd_name == "say" then
-    args.slot = tonumber(toks[3])
-    if #toks >= 4 then
-      local rest = {}
-      for i = 4, #toks do rest[#rest + 1] = toks[i] end
-      args.text = table.concat(rest, " ")
-    end
   else
     for i = 3, #toks do
       local k, v = toks[i]:match("^([^=]+)=(.*)$")
@@ -326,7 +318,6 @@ local function dispatch(input)
     --   run                      → list registered commands
     --   run <verb>               → invoke with no args
     --   run peek <slot> [lines]  → positional shortcut
-    --   run say  <slot> <text>   → positional shortcut (text = rest of input)
     --   run <verb> k=v k2=v2 ... → generic key=value args
     local cmd_name = toks[2]
     local ok_cmds, commands = pcall(require, "auto-core.commands")
@@ -779,9 +770,8 @@ local function dispatch(input)
         if send_text == "" then
           emit({ "agent send: text is empty" })
         else
-          local ok = require("auto-agents").send_slot(n, send_text)
-          emit({ ok and ("Sent to slot " .. n)
-                    or ("Slot " .. n .. " has no running agent or send failed") })
+          local ok, why = require("auto-agents.hand").to_agent(n, { body = send_text })
+          emit({ ok and ("Handed to slot " .. n .. ": a notice says what came of it") or ("agent send: " .. why) })
         end
       end
     elseif sub == "mem" then
@@ -810,7 +800,8 @@ local function dispatch(input)
         for i = 4, #toks do table.insert(paths, toks[i]) end
         local ok, err = require("auto-agents").attach_slot(n, #paths > 0 and paths or nil)
         if ok then
-          emit({ "Attached " .. (#paths > 0 and (#paths .. " path(s)") or "tree selection") .. " to slot " .. n })
+          emit({ "Handed " .. (#paths > 0 and (#paths .. " path(s)") or "tree selection") .. " to slot " .. n
+            .. ": a notice says what came of it" })
         else
           emit({ "agent attach: " .. (err or "failed") })
         end
@@ -925,9 +916,8 @@ local function complete_at(prompt, cursor_col)
     else
       candidates = {}
     end
-  elseif #prev_toks == 2 and prev_toks[1] == "run"
-    and (prev_toks[2] == "peek" or prev_toks[2] == "say") then
-    -- Offer live slot numbers for peek/say.
+  elseif #prev_toks == 2 and prev_toks[1] == "run" and prev_toks[2] == "peek" then
+    -- Offer live slot numbers for peek.
     local aa_ok, aa = pcall(require, "auto-agents")
     candidates = {}
     if aa_ok and aa.state and aa.state.slot_terminals then

@@ -4,6 +4,25 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+## [v0.4.9] — 2027-01-02 — nothing is typed into an agent
+
+**Security.** auto-agents typed into an agent's terminal and could press Enter there: a notice of mail that
+had waited, a task's notice, an agy agent's launch prompt, and what you handed an agent yourself. What a
+terminal shows can't be seen from outside. It may be a permission or a question with choices: a paste lands in
+it as its answer's text, and an Enter answers it.
+
+- **Nothing writes into a slot's terminal any more,** and no key is pressed there. `send_slot`,
+  `send_keypress`, `KEY_BYTES` and the verb `say` are gone, and a test keeps the list of what may write into
+  any terminal.
+- **What you hand an agent goes to it as your mail:** a buffer (`<leader>ab`), a selection (`<leader>af`), a
+  change to a diff (`M`), `agent send` and `agent attach`. It is woken for it, and reads it when it is free.
+  An agent that takes no mail gets nothing: the text is on the clipboard, and a notice says so.
+- **An agent that doesn't read its mail** may be showing a question. A notice says so, and asks for no key. It
+  reads its mail once the question is answered.
+- **An agy agent whose mail bridge didn't start** is told of to you, with what to ask of it.
+- A change asked for (`M`) of a diff that an agent queued itself is told to it once, in the verdict's mail, and
+  no second time.
+
 ## [v0.4.8] — 2027-01-02 — a slot whose agent is starting stays where it is
 
 - **A slot whose agent is starting is not moved, swapped or removed.** Its terminal is put into the slot

@@ -54,8 +54,7 @@
 ---       a renewal, registers nothing twice; a claim at another epoch replaces the file with the new
 ---       session's (the old credential never reused) and runs the steps once more; an older session
 ---       ending late never removes a newer one's file; a slot that stopped never joins; a Claude
----       slot is never typed into; an agy slot whose bridge didn't register gets its launch prompt
----       once per session; a registration refused while held is asked again at a renewal, logged once
+---       slot has no bridge to tell of; of an agy slot whose bridge didn't register the user is told, once
 ---  [18] the crew guide for the instruction block: none while no scope is held or the daemon lacks
 ---       crew.guide; asked by crew's kind, in the mail mode a spawn asks for (mcp from a daemon of
 ---       PROTOCOL_MAIL_VIA, the kind's own form from an older one), and cached per store, daemon
@@ -92,7 +91,7 @@ local crew = require("auto-agents.crew")
 
 local function new_world(opts)
   opts = opts or {}
-  local w = { calls = {}, notices = {}, timers = {}, subs = {}, answer = {}, pending = {}, deferred = {}, ran = {}, logs = {}, typed = {},
+  local w = { calls = {}, notices = {}, timers = {}, subs = {}, answer = {}, pending = {}, deferred = {}, ran = {}, logs = {},
     workspaces = opts.workspaces or { kb = { name = "kb", root = "/proj", id = 7 } }, listed = opts.listed ~= false }
   local function new_client(addr)
     return {
@@ -175,7 +174,6 @@ local function new_world(opts)
     after = function(_, fn) w.timers[#w.timers + 1] = fn end,
     run_step = function(argv, h) w.ran[#w.ran + 1] = { argv = argv, session = h.session and h.session.id } end,
     log = function(msg) w.logs[#w.logs + 1] = msg end,
-    type_once = function(codename, key, text) w.typed[#w.typed + 1] = { codename = codename, key = key, text = text }; return true end,
     wait = function(_, cond)
       if w.on_wait then
         local f = w.on_wait
@@ -1110,7 +1108,7 @@ do
   crew.stop()
 end
 
-do -- a slot that stopped before the claim never joins; a Claude slot is never typed into
+do -- a slot that stopped before the claim never joins; of a Claude slot no bridge is told
   local w = new_world({ claim = false })
   local cwd = tmpcwd()
   local gone = crew.defer({ codename = "gone", kind = "codex", cwd = cwd, path = crew.context_path(cwd, "gone") })
@@ -1118,30 +1116,35 @@ do -- a slot that stopped before the claim never joins; a Claude slot is never t
   crew.finish(gone, "exit")
   ok("[21] a slot that stopped is no longer held", crew._handles() == held - 1, tostring(crew._handles()))
   local cl = crew.defer({ codename = "cl", kind = "claude", cwd = cwd, path = crew.context_path(cwd, "cl") })
-  cl.agy_prompt = "never typed into Claude"
+  cl.agy_prompt = "not Claude's"
   crew.started(cl, {})
   w.answer["crew.list"] = { { codename = "cl", scope = crew.scope(), why = "no_endpoint" } }
   w.subs["autodoc.session:connected"]({})
   for _ = 1, 3 do w.tick() end
   local names = vim.tbl_map(function(r) return r.params[4] end, w.of("crew.register"))
   ok("[21] a slot that stopped never joins; the running one does", vim.deep_equal(names, { "cl" }), vim.inspect(names))
-  ok("[21] a Claude slot is never typed into", #w.typed == 0, vim.inspect(w.typed))
+  ok("[21] a Claude slot has no such bridge to tell of", not vim.iter(w.notices):any(function(n) return tostring(type(n) == "table" and n.msg or n):find("bridge", 1, true) ~= nil end), vim.inspect(w.notices))
   crew.stop()
 end
 
-do -- agy: its launch prompt typed once per session when its bridge didn't register
+do -- agy: the user is told, once per session, when its bridge didn't register; nothing is typed
+  local function bridge(w)
+    return vim.tbl_filter(function(m) return m:find("bridge", 1, true) ~= nil end,
+      vim.tbl_map(function(n) return tostring(type(n) == "table" and n.msg or n) end, w.notices))
+  end
   local w = new_world({ claim = false })
   local cwd = tmpcwd()
   local h = crew.defer({ codename = "ag", kind = "antigravity", cwd = cwd, path = crew.context_path(cwd, "ag") })
-  h.agy_prompt = "run the bridge"
+  h.agy_prompt = "run the bridge\nnow"
   crew.started(h, {})
   w.answer["crew.list"] = { { codename = "ag", scope = crew.scope(), why = "no_endpoint" } }
   w.subs["autodoc.session:connected"]({})
-  ok("[21] agy: nothing is typed at the join itself", #w.typed == 0)
+  ok("[21] agy: nothing is told at the join itself", #bridge(w) == 0)
   for _ = 1, 3 do w.tick() end
-  ok("[21] agy: its launch prompt is typed once, keyed by its session",
-    #w.typed == 1 and w.typed[1].codename == "ag" and w.typed[1].key == "agy-bridge:" .. h.session.id
-      and w.typed[1].text == "run the bridge", vim.inspect(w.typed))
+  local told = bridge(w)
+  ok("[21] agy: the user is told once, with what to ask of it",
+    #told == 1 and told[1]:find("ag's mail bridge isn't running", 1, true) ~= nil and told[1]:find("run the bridge now", 1, true) ~= nil,
+    vim.inspect(told))
   crew.stop()
   local w2 = new_world({ claim = false })
   local h2 = crew.defer({ codename = "ag", kind = "antigravity", cwd = cwd, path = crew.context_path(cwd, "ag") })
@@ -1149,7 +1152,7 @@ do -- agy: its launch prompt typed once per session when its bridge didn't regis
   w2.answer["crew.list"] = { { codename = "ag", scope = crew.scope(), why = "" } }
   w2.subs["autodoc.session:connected"]({})
   for _ = 1, 3 do w2.tick() end
-  ok("[21] agy: a bridge that registered gets nothing typed", #w2.typed == 0, vim.inspect(w2.typed))
+  ok("[21] agy: a bridge that registered is told of to nobody", #bridge(w2) == 0, vim.inspect(w2.notices))
   crew.stop()
 end
 

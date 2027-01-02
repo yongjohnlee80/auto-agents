@@ -98,16 +98,6 @@ function Instance:start(winid)
   return buf
 end
 
----@param text string
----@return boolean
-function Instance:send(text)
-  if self.state ~= "running" or not self.jobid then
-    return false
-  end
-  vim.api.nvim_chan_send(self.jobid, text)
-  return true
-end
-
 function Instance:kill(_signal)
   if self.state ~= "running" or not self.jobid then
     return

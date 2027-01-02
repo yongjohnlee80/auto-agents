@@ -27,13 +27,6 @@ function Instance:resize_to(_winid)
   -- no-op for the none provider (no underlying process to SIGWINCH)
 end
 
----@param text string
----@return boolean
-function Instance:send(text)
-  table.insert(self.sent, text)
-  return true
-end
-
 function Instance:kill(_signal)
   if self.state ~= "running" then
     return

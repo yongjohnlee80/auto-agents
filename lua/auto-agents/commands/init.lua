@@ -2,7 +2,6 @@
 ---auto-core's command registry (`auto-core.commands`).
 ---
 ---  peek        the last lines of a slot's terminal, read-only
----  say         text typed into a slot's prompt (the send_slot chokepoint)
 ---  diff_queue  a diff into the review panel's queue
 ---
 ---The editor socket (`autodoc --editor`, auto-agents.editor_socket) serves them to the agents this
@@ -97,52 +96,6 @@ local function handle_peek(args, _ctx)
       line_count     = #lines,
       terminal_alive = alive,
       buffer_total   = n_total,
-    },
-  }
-end
-
----`say` handler. `args = { slot: number, text: string, submit: boolean? }`.
----Inject text directly into the target slot's TUI input via the
----existing `send_slot` chokepoint — so the codex `[...]`-prefix
----dodge and bracketed-paste wrapping apply identically to a `say`
----call as to a `wake` call. `submit` defaults to true (most
----callers want the text to commit immediately).
----
----Distinct from `wake`: `say` is the "type at the agent" affordance.
----`wake` produces a generic "new inbox from X" nudge; `say` carries
----arbitrary caller-supplied text.
----@param args table
----@param _ctx table
----@return table
-local function handle_say(args, _ctx)
-  args = type(args) == "table" and args or {}
-  local slot = tonumber(args.slot)
-  if not slot then
-    return err("invalid_args", "args.slot (integer) required")
-  end
-  if type(args.text) ~= "string" or args.text == "" then
-    return err("invalid_args", "args.text (non-empty string) required")
-  end
-  local aa = require("auto-agents")
-  if slot < 1 or slot > (aa.MAX_SLOT or 5) then
-    return err("slot_out_of_range",
-      string.format("slot %d outside 1..%d", slot, aa.MAX_SLOT or 5))
-  end
-  local submit = args.submit
-  if submit == nil then submit = true end
-
-  local sent = aa.send_slot(slot, args.text, { submit = submit == true })
-  if not sent then
-    return err("send_failed",
-      string.format("send_slot(%d) refused — terminal dead, slot out of "
-        .. "range, or send() returned false", slot))
-  end
-  return {
-    ok = true,
-    value = {
-      slot   = slot,
-      text   = args.text,
-      submit = submit == true,
     },
   }
 end
@@ -258,12 +211,6 @@ local SPECS = {
     description = "Peek at the last N lines (default 20, max 200) of the target slot's TUI buffer. Read-only — does not switch focus or perturb the buffer. Returns lines + line_count + terminal_alive.",
     schema      = { slot = "number", lines = "number?" },
     handler     = handle_peek,
-  },
-  say = {
-    owner       = "auto-agents",
-    description = "Inject text into the target slot's TUI input via the send_slot chokepoint (codex bracketed-paste dodge + submit-delay apply). `submit` defaults to true. Distinct from `wake` — say carries caller text; wake produces a generic 'new inbox' nudge.",
-    schema      = { slot = "number", text = "string", submit = "boolean?" },
-    handler     = handle_say,
   },
   diff_queue = {
     owner       = "auto-agents",

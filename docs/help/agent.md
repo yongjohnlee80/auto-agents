@@ -123,13 +123,12 @@ refreshed.
 agent send <N> <text...>
 ```
 
-Writes `<text>` to the agent's stdin via `nvim_chan_send`. No
-interpretation — one shot, no submit byte added. For a paste-safe
-prompt that ends with Enter, prefer `term send` (for T1..T4) or send
-the text manually via the slot's terminal.
+Hands `<text>` to slot `N`'s agent as your mail: it is woken for it, and
+reads it when it is free. An agent that takes no mail gets nothing; the
+text is then on the clipboard, and a notice says so. Nothing is typed
+into the slot's terminal, which may be showing a question.
 
-**Affects:** purely runtime. Useful for scripted dispatch from the
-admin or programmatic from another agent.
+**Affects:** the agent's mail, or the clipboard.
 
 ## attach
 
@@ -137,12 +136,12 @@ admin or programmatic from another agent.
 agent attach <N> [<path1> <path2> …]
 ```
 
-Sends file paths to slot `N`'s stdin. With no path args, queries the
+Hands file paths to slot `N`'s agent, as `agent send` does. With no path args, queries the
 active tree explorer (neo-tree, oil, mini.files, netrw, nvim-tree) for
 the current selection / cursor target.
 
-**Affects:** runtime stdin. The agent receives a space-separated list
-of absolute paths it can choose to read.
+**Affects:** the agent's mail, or the clipboard. The agent receives a
+list of absolute paths, one a line, that it can choose to read.
 
 ## move
 
