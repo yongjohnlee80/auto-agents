@@ -587,11 +587,10 @@ function M.open()
           if not req then return end
           vim.ui.input({ prompt = "REQUEST CHANGE: " }, function(input)
             if not input or input == "" then return end
-            queue.reject(req.id, input)
+            local mailed = queue.reject(req.id, input)
             render_left()
             update_preview()
-            -- A diff an agent queued itself has the reason in its verdict's mail (queue.reject).
-            if type(req.originator) == "string" and req.originator ~= "" then return end
+            if mailed then return end -- a diff an agent queued itself: its verdict's mail has the reason
             local slot = request_change_target(req.agent_name)
             local body = "REQUEST CHANGE: " .. input
             local handed, why = false, "the diff names no agent of this Neovim (" .. tostring(req.agent_name) .. ")"
@@ -600,8 +599,9 @@ function M.open()
                 subject = "Change asked for: " .. tostring(req.tab_name or req.file_path or "a diff"), body = body })
             end
             if not handed then
-              vim.notify(("auto-agents: the change you asked for went to no one: %s. Tell the diff's author yourself"):format(why),
-                vim.log.levels.WARN)
+              local where = require("auto-agents.hand").keep(body)
+              vim.notify(("auto-agents: the change you asked for went to no one: %s. Tell the diff's author yourself: it is %s")
+                :format(why, where), vim.log.levels.WARN)
             end
           end)
         end)

@@ -2,7 +2,7 @@
 -- question that a paste or an Enter answers, so no code here writes into a slot's. Run:
 --   nvim --headless -u NONE -l tests/no_typing_spec.lua
 --
--- It reads every file under lua/ for what can write into a terminal or press a key, and holds them to
+-- It reads every file under lua/ and plugin/ for what can write into a terminal or press a key, and holds them to
 -- ALLOWED. A new one is a decision to take, not a line to add here.
 --   [1] the code has ALLOWED, and nothing more
 --   [2] a slot's terminal has no method that writes
@@ -35,12 +35,16 @@ local ALLOWED = {
   ["auto-agents/term/init.lua: chan_send"] = 2,
   ["auto-agents/term/init.lua: send"] = 1,
   ["auto-agents/panel/admin.lua: send"] = 1,
+  ["auto-agents/init.lua: send"] = 2, -- term_send, and its call of the writer
+  ["plugin/auto-agents.lua: send"] = 2, -- :AutoAgentsTerm send and :AutoAgentsTermSend
 }
 
 local WAYS = {
   { "chan_send", "nvim_chan_send" }, { "chan_send", "chansend" }, { "chan_send", "jobsend" },
   { "feedkeys", "feedkeys" }, { "input", "nvim_input" }, { "paste", "nvim_paste" }, { "put", "nvim_put" },
-  { "normal", "normal!? i" }, { "send", "[tT]erm[%w_]*[:.]send%f[^%w_]" }, { "send", "slot_terminals%b[][:.]send%f[^%w_]" },
+  { "normal", "normal!? [aAiIoO]" }, { "rpc", "rpcnotify" }, { "rpc", "rpcrequest" }, { "tmux", "send%-keys" },
+  { "send", "term_send" }, { "send", "%(\"auto%-agents%.term\"%)%.send" },
+  { "send", "[tT]erm[%w_]*[:.]send%f[^%w_]" }, { "send", "slot_terminals%b[][:.]send%f[^%w_]" },
 }
 
 local function ways(text)
@@ -56,10 +60,14 @@ local function ways(text)
 end
 
 local found, files = {}, 0
-for name, kind in vim.fs.dir(root .. "/lua", { depth = 20 }) do
-  if kind == "file" and name:sub(-4) == ".lua" then
-    files = files + 1
-    for way, n in pairs(ways(table.concat(vim.fn.readfile(root .. "/lua/" .. name), "\n"))) do found[name .. ": " .. way] = n end
+for dir, as in pairs({ lua = "", plugin = "plugin/" }) do
+  for name, kind in vim.fs.dir(root .. "/" .. dir, { depth = 20 }) do
+    if kind == "file" and name:sub(-4) == ".lua" then
+      files = files + 1
+      for way, n in pairs(ways(table.concat(vim.fn.readfile(root .. "/" .. dir .. "/" .. name), "\n"))) do
+        found[as .. name .. ": " .. way] = n
+      end
+    end
   end
 end
 ok("[1] the whole tree was read", files > 50, tostring(files))
@@ -75,6 +83,7 @@ end
 for what, line in pairs({
   chan_send = "vim.api.nvim_chan_send(self.jobid, text)", feedkeys = "vim.fn.feedkeys(k, 't')", input = "vim.api.nvim_input('<CR>')",
   paste = "vim.api.nvim_paste(text, true, -1)", put = "vim.api.nvim_put(lines, 'c', true, true)", send = "  if not term:send(bytes) then",
+  normal = 'vim.cmd("normal! A" .. text)', rpc = "vim.rpcnotify(ch, 'nvim_input', k)", tmux = 'vim.system({ "tmux", "send-keys", k })',
 }) do
   ok("[3] the guard sees " .. what, ways(line)[what] == 1, vim.inspect(ways(line)))
 end

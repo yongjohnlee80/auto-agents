@@ -62,10 +62,28 @@ function M.line(text, most)
   return require("auto-agents.sanitize").sanitize(text, most or M.MAX_SHOWN) or ""
 end
 
+---keep puts text on the clipboard, for a reason the user typed that no send took; where it is.
+---@param text string
+---@return string
+function M.keep(text) return copy(text) end
+
 -- by_hand leaves text to the user, for name, whom no mail reaches.
 local function by_hand(name, text, why)
   local where = copy(text)
   notify(("%s: %s, and nothing is typed into an agent. The text is %s, so paste it there yourself"):format(name, why, where),
+    vim.log.levels.WARN)
+end
+
+---unsent tells the user of a send to name that wasn't taken for certain, its text left to them: refused
+---(sent false, or nil for no scope held here), or its outcome unknown ("retry", or one that raised).
+---@param name string
+---@param text string
+---@param ok boolean whether the send answered at all
+---@param sent any its answer, as crew_send's
+function M.unsent(name, text, ok, sent)
+  if ok and sent ~= "retry" then return by_hand(name, text, "its mail didn't take it") end
+  local where = copy(text) -- NOTE: the daemon may have it: a second copy is the user's to judge
+  notify(("It isn't known whether %s got it: look there before you send it again. The text is %s"):format(name, where),
     vim.log.levels.WARN)
 end
 
@@ -84,7 +102,7 @@ function M.to_agent(slot, msg)
   if not name then return false, ("slot %s has no agent"):format(tostring(slot)) end
   local session = crew().session_of(name)
   if not (session and M.READS_MAIL[session.kind]) then
-    by_hand(name, msg.body, "it takes no mail")
+    by_hand(name, msg.body, session and "it takes no mail" or "it has no mail session, or none yet")
     return true
   end
   local run = M._deps.run
@@ -102,12 +120,8 @@ function M.to_agent(slot, msg)
   end, function(ok, sent)
     if ok and sent == true then
       notify(("%s has it in its mail, and reads it when it is free"):format(name))
-    elseif ok and sent ~= "retry" then
-      by_hand(name, msg.body, "its mail didn't take it")
-    else -- NOTE: the daemon may have it: a second copy is the user's to judge
-      local where = copy(msg.body)
-      notify(("It isn't known whether %s got it: look there before you send it again. The text is %s"):format(name, where),
-        vim.log.levels.WARN)
+    else
+      M.unsent(name, msg.body, ok, sent)
     end
   end)
   return true
@@ -120,13 +134,13 @@ end
 ---@param kind string|nil the crew's kind of the agent, when known
 ---@return string
 function M.waiting(job, kind)
-  local from = M.line(job.from)
+  local from, who = M.line(job.from), M.line(job.codename)
   if kind and not M.READS_MAIL[kind] then
     return ("%s reads no mail, and nothing is typed into an agent. Hand it over yourself, if it fits. From %s: %s")
-      :format(job.codename, from, M.line(job.text, M.MAX_LEFT))
+      :format(who, from, M.line(job.text, M.MAX_LEFT))
   end
   return ("%s hasn't read its mail from %s. It may be showing a question; it reads its mail once that is answered")
-    :format(job.codename, from)
+    :format(who, from)
 end
 
 return M

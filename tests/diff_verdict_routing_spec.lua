@@ -167,6 +167,39 @@ local ok_resolve = pcall(queue.resolve, queue.get_pending()[1].id, "x")
 ok("resolve doesn't raise", ok_resolve)
 ok("one warning naming the agent", #warned == 1 and warned[1]:find("juliet", 1, true) ~= nil, vim.inspect(warned))
 
+-- ── [8] a reason the user typed is never lost ────────────────────────────────
+print("\n[8] a reason whose mail fails is told to the user and left to them")
+local hand = require("auto-agents.hand")
+local told, copied = {}, {}
+hand._deps = {
+  notify = function(m) told[#told + 1] = m end,
+  copy = function(t) copied[#copied + 1] = t; return "on the clipboard" end,
+}
+for _, case in ipairs({ { "refused", false, "didn't take it" }, { "no scope held", nil, "didn't take it" },
+  { "outcome unknown", "retry", "isn't known whether juliet" } }) do
+  reset_state()
+  told, copied, answer = {}, {}, case[2]
+  dispatch(diff_args("i.md"), juliet("editor:18"))
+  local mailed = queue.reject(queue.get_pending()[1].id, "use the other name")
+  ok(case[1] .. ": told once, the reason left to the user, and logged", mailed == true and #told == 1
+    and told[1]:find(case[3], 1, true) ~= nil and #copied == 1 and copied[1] == "use the other name" and #warned == 1,
+    vim.inspect({ told, copied, warned }))
+end
+reset_state()
+told, copied = {}, {}
+dispatch(diff_args("j.md"), juliet("editor:19"))
+ok("one that is sent tells nothing and copies nothing", queue.reject(queue.get_pending()[1].id, "why") == true and #told + #copied == 0)
+reset_state()
+told, answer = {}, false
+dispatch(diff_args("k.md"), juliet("editor:20"))
+queue.reject(queue.get_pending()[1].id, nil)
+ok("with no reason typed, a failed verdict is only logged", #told == 0 and #warned == 1)
+reset_state()
+local other = queue.enqueue({ agent_name = "x", originator = "someone", file_path = "/tmp/l.md", old_contents = "", new_contents = "x",
+  callback = function(_) end })
+ok("an originator that is no agent's name: not mailed, and reject says so", queue.reject(other, "why") == false and #sent == 0)
+hand._deps = {}
+
 -- ── cleanup ──────────────────────────────────────────────────────────────────
 crew.crew_send = real_crew_send
 log.warn = real_warn

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/crew_fallback_mutants.sh — every rule of "nothing is typed into an agent" (auto-agents.hand, v0.4.9) must be
-# load-bearing in tests/crew_fallback_spec.lua, fallback_spec.lua, hand_spec.lua, no_typing_spec.lua or
-# crew_sessions_spec.lua.
+# load-bearing in tests/crew_fallback_spec.lua, fallback_spec.lua, hand_spec.lua, no_typing_spec.lua,
+# crew_sessions_spec.lua, diff_verdict_routing_spec.lua or diff_ui_spec.lua.
 #
 # Copies the tree, applies ONE mutation, runs the spec, and requires it to
 # FAIL. The unmutated copy must pass first, and each mutation must match
@@ -22,15 +22,15 @@ mkdir -p "$LOG_DIR"
 
 # the specs; the summary is the worst of them (a mutant is killed by any)
 run_suite() {
-  (cd "$1" && for spec in tests/crew_fallback_spec.lua tests/fallback_spec.lua tests/hand_spec.lua tests/no_typing_spec.lua tests/crew_sessions_spec.lua; do
+  (cd "$1" && for spec in tests/crew_fallback_spec.lua tests/fallback_spec.lua tests/hand_spec.lua tests/no_typing_spec.lua tests/crew_sessions_spec.lua tests/diff_verdict_routing_spec.lua tests/diff_ui_spec.lua; do
     output="$(timeout 180 nvim --headless -u NONE -l "$spec" 2>&1)"; rc=$?
     printf '%s\n' "$output"
-    if ! grep -qE '^[0-9]+ passed, [0-9]+ failed$' <<< "$output" ||
+    if ! grep -qE '^(Passed: )?[0-9]+( passed)?, (Failed: )?[0-9]+( failed)?$' <<< "$output" ||
       { [ "$rc" -ne 0 ] && ! grep -q '^  FAIL' <<< "$output"; }; then
       echo "MUTATION_ABORT $spec exit=$rc"
       echo "0 passed, 1 failed"
     fi
-  done) | awk '/[0-9]+ passed, [0-9]+ failed/ { split($0, a, ", "); n = a[2] + 0; if (n > worst) worst = n; seen = 1; next } { print }
+  done) | sed -E 's/^Passed: ([0-9]+), Failed: ([0-9]+)$/\1 passed, \2 failed/' | awk '/[0-9]+ passed, [0-9]+ failed/ { split($0, a, ", "); n = a[2] + 0; if (n > worst) worst = n; seen = 1; next } { print }
     END { if (seen) printf "%d passed, %d failed\n", 0, worst }'
 }
 
@@ -47,6 +47,8 @@ C=lua/auto-agents/crew.lua
 F=lua/auto-agents/fallback.lua
 # file|name|old|new — literal strings (\n = newline); must occur exactly once.
 H="lua/auto-agents/hand.lua"
+Q="lua/auto-agents/diff/queue.lua"
+U="lua/auto-agents/diff/ui.lua"
 N="lua/auto-agents/terminal/native.lua"
 I="lua/auto-agents/init.lua"
 mutants=(
@@ -63,14 +65,22 @@ mutants=(
   "$H|a kind that reads no mail sent mail|  if not (session and M.READS_MAIL[session.kind]) then|  if not session then"
   "$H|one with no session sent mail|  if not (session and M.READS_MAIL[session.kind]) then|  if session and not M.READS_MAIL[session.kind] then"
   "$H|a refusal said to be in its mail|    if ok and sent == true then|    if ok then"
-  "$H|an unknown outcome taken for a refusal|    elseif ok and sent ~= \"retry\" then|    elseif true then"
-  "$H|an unknown outcome leaves no text|      local where = copy(msg.body)|      local where = \"gone\""
-  "$H|the text not left to the user|  local where = copy(text)|  local where = \"on the clipboard\""
+  "$H|an unknown outcome taken for a refusal|  if ok and sent ~= \"retry\" then return by_hand|  if true then return by_hand"
+  "$H|an unknown outcome leaves no text|  local where = copy(text) -- NOTE|  local where = \"gone\" -- NOTE"
+  "$H|the text not left to the user|  local where = copy(text)\n  notify((\"%s: %s|  local where = \"on the clipboard\"\n  notify((\"%s: %s"
   "$H|every send one key|  return (\"hand-%s-%d-%d\"):format(ok and inst or tostring(vim.fn.getpid()), vim.uv.hrtime(), _n)|  return \"hand\""
   "$H|an ended agent handed to|  if not (term and term:is_alive()) then return false|  if not term then return false"
   "$H|nothing handed over as something|or msg.body == \"\" then|then"
   "$H|a clipboard that took nothing trusted|  if vim.fn.has(\"clipboard\") == 1 then|  if true then return \"on the clipboard\" end\n  if false then"
-  "$H|a withdrawn message's text not shown|:format(job.codename, from, M.line(job.text, M.MAX_LEFT))|:format(job.codename, from, \"\")"
+  "$H|a withdrawn message's text not shown|:format(who, from, M.line(job.text, M.MAX_LEFT))|:format(who, from, \"\")"
+  "$H|a codename shown as it came|from, who = M.line(job.from), M.line(job.codename)|from, who = M.line(job.from), job.codename"
+  "$Q|a reason lost with its mail|    if comment ~= nil and comment ~= \"\" then require|    if false then require"
+  "$Q|told of a verdict with no reason|    if comment ~= nil and comment ~= \"\" then require|    if true then require"
+  "$Q|a mailed verdict told as lost|    if ok and sent == true then return end|    local _ = ok"
+  "$Q|reject says nothing of its mail|  return mailed|  return true"
+  "$U|a reason in its verdict's mail handed over too|            if mailed then return end|            local _ = mailed"
+  "$U|any originator taken for mailed|            if mailed then return end|            if req.originator then return end"
+  "$U|what no one got isn't kept|require(\"auto-agents.hand\").keep(body)|\"gone\""
   "$F|told again for the same id|  if _told[key] then return true end|  local _ = _told"
   "$F|told of an agent that isn't here|  if not (term and term:is_alive()) then return false, (\"no slot runs %s\"):format(name) end|  local _ = term"
   "$F|told of one whose program ended|  if not (term and term:is_alive()) then|  if not term then"

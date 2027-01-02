@@ -68,11 +68,12 @@ do
   ok("[1] handed over again it is another send", #w.sent == 2 and w.sent[1].key ~= w.sent[2].key and w.sent[1].key ~= "", vim.inspect(w.sent))
 end
 
-for slot, name in pairs({ [2] = "shelly", [3] = "late" }) do
+for slot, want in pairs({ [2] = { "shelly", "it takes no mail" }, [3] = { "late", "it has no mail session, or none yet" } }) do
+  local name, why = want[1], want[2]
   world(true)
   local done = hand.to_agent(slot, { subject = "S", body = BODY })
   ok("[2] " .. name .. ": nothing sent, the text on the clipboard, and said", done == true and #w.sent == 0 and w.copied[1] == BODY
-    and #w.told == 1 and w.told[1]:find(name .. ": it takes no mail", 1, true) ~= nil and w.told[1]:find("on the clipboard", 1, true) ~= nil,
+    and #w.told == 1 and w.told[1]:find(name .. ": " .. why, 1, true) ~= nil and w.told[1]:find("on the clipboard", 1, true) ~= nil,
     vim.inspect(w))
 end
 
@@ -126,6 +127,8 @@ do
 end
 
 all[#all + 1] = hand.waiting({ codename = "cody", from = "jarvis\n" }, "codex")
+all[#all + 1] = hand.waiting({ codename = "co\27[31mdy", from = "jarvis" }, "codex")
+ok("[7] a codename is cleaned as the sender is", all[#all]:find("co dy hasn't read", 1, true) ~= nil, vim.inspect(all[#all]))
 all[#all + 1] = hand.waiting({ codename = "shelly", from = "jarvis", text = "hi\nthere" }, "generic")
 local named = vim.tbl_filter(function(m) return m:find("Enter", 1, true) or m:lower():find("press", 1, true) or m:find("\n") end, all)
 ok("[7] no notice names a key, and each is one line", #all > 8 and #named == 0, vim.inspect(named))

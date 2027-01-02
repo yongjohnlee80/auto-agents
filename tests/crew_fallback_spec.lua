@@ -4,8 +4,7 @@
 --- (mail.fallback_done). Run with:
 ---   nvim --headless -u NONE -l tests/crew_fallback_spec.lua
 ---
---- A fake autodoc.session answers as the test says; the typing is a fake type_once that, as the real
---- one, types a key once and answers true for a key typed before.
+--- A fake autodoc.session answers as the test says; what the user is told is caught.
 ---   [1] a daemon before protocol 42 is never asked for jobs
 ---   [2] a daemon of 42 is asked once the scope is held: scope, run token, epoch, the wait
 ---   [3] a job is typed nowhere: it is reported unknown, and the user is told whose mail waits

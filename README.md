@@ -501,10 +501,9 @@ term hide               # hide all four floats at once
 User commands: `:AutoAgentsTerm <sub>` and `:AutoAgentsTermSend <slot>
 <text>`. From lua: `require("auto-agents").term_send(slot, text)`.
 
-Agents can drive playground terminals from their own admin slot — the
-admin verb `term send <N> <text>` is callable inside any agent's
-session, so a manager agent can dispatch a build command to T2 without
-leaving its panel.
+Don't run an agent's CLI in a playground terminal: `term send` presses Enter,
+and that answers whatever the terminal is asking, a permission too. An agent
+belongs in a slot, where nothing is typed into it.
 
 Disable defaults with `opts.term = { enabled = false }`. Customize the
 F-keys with `opts.term.fkeys = { "<F1>", "<F2>", ... }`.

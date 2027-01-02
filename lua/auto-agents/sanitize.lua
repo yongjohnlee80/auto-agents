@@ -1,6 +1,6 @@
 ---auto-agents.sanitize: text from outside (a peer's subject, a message's body, an id) made safe to
----type into an agent's terminal: no escape sequence, control or invalid UTF-8 survives, and lengths
----are capped. The fallback (auto-agents.fallback) types every delivery through it.
+---show in a notice: no escape sequence, control or invalid UTF-8 survives, and lengths are capped
+---(auto-agents.hand, auto-agents.fallback).
 ---
 ---@module 'auto-agents.sanitize'
 

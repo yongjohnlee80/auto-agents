@@ -21,7 +21,9 @@ it as its answer's text, and an Enter answers it.
   reads its mail once the question is answered.
 - **An agy agent whose mail bridge didn't start** is told of to you, with what to ask of it.
 - A change asked for (`M`) of a diff that an agent queued itself is told to it once, in the verdict's mail, and
-  no second time.
+  no second time. Where that mail fails, a notice says so, and what you typed is on the clipboard.
+- **Don't run an agent's CLI in a playground terminal (T1 to T4).** `term send` presses Enter there. The help
+  said that it was made for that, and no longer does.
 
 ## [v0.4.8] — 2027-01-02 — a slot whose agent is starting stays where it is
 

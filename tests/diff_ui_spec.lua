@@ -314,18 +314,31 @@ ok("M still rejected the diff (DIFF_REJECTED + reason)",
    and m2_result.content[2].text == injected_reason2)
 
 -- A diff that an agent queued itself has the reason in its verdict's mail: handed over no second time.
-handed = {}
-queue.clear()
-queue.enqueue({ agent_name = "jarvis", originator = "agent:jarvis", file_path = "/tmp/m2b.lua", old_contents = "x",
-  new_contents = "y", tab_name = "tab-m2b", callback = function() end })
-ui.open()
-vim.wait(50)
-mf = ui._test_get_mfloat()
-for _, km in ipairs(vim.api.nvim_buf_get_keymap(mf:bufnr("left"), "n")) do
-  if km.lhs == "M" then m_handler = km.callback end
+-- One whose originator no mail is sent to (queue.reject says so) is handed over as any other.
+local saved_daemon, saved_deps, left = package.loaded["auto-core.todo.daemon"], hand._deps, {}
+hand._deps = { notify = function() end, copy = function(t) left[#left + 1] = t; return "on the clipboard" end }
+for _, case in ipairs({
+  { "one with a verdict's mail of its own is handed nothing more", "agent:jarvis", true, 0 },
+  { "one from no agent's name is handed over", "someone", true, 1 },
+  { "one whose mail has no daemon to go by is handed over", "agent:jarvis", false, 1 },
+}) do
+  package.loaded["auto-core.todo.daemon"] = case[3] and { run = function(_, done) done(true, true) end } or nil
+  package.preload["auto-core.todo.daemon"] = not case[3] and function() error("no daemon") end or nil
+  handed = {}
+  queue.clear()
+  queue.enqueue({ agent_name = "jarvis", originator = case[2], file_path = "/tmp/m2b.lua", old_contents = "x",
+    new_contents = "y", tab_name = "tab-m2b", callback = function() end })
+  ui.open()
+  vim.wait(50)
+  mf = ui._test_get_mfloat()
+  for _, km in ipairs(vim.api.nvim_buf_get_keymap(mf:bufnr("left"), "n")) do
+    if km.lhs == "M" then m_handler = km.callback end
+  end
+  m_handler()
+  ok(case[1], #handed == case[4], vim.inspect(handed))
 end
-m_handler()
-ok("one with a verdict's mail of its own is handed nothing more", #handed == 0, vim.inspect(handed))
+package.preload["auto-core.todo.daemon"] = nil
+package.loaded["auto-core.todo.daemon"] = saved_daemon
 
 -- ADR-0046 D-C: an UNATTRIBUTED diff goes to no slot, the focused one included: the user is told.
 aa.slot_for_name = function(_) return nil end
@@ -354,12 +367,14 @@ vim.notify = saved_notify
 
 ok("ADR-0046 D-C: an unattributed diff is handed to nobody (no focused fallback)", #handed == 0, vim.inspect(handed))
 ok("... and the user is told", vim.iter(told):any(function(m) return m:find("went to no one", 1, true) ~= nil end), vim.inspect(told))
+ok("... and what they typed is left to them", left[#left] == "REQUEST CHANGE: please rename the variable", vim.inspect(left))
 ok("ADR-0046 D-C: unattributed diff still rejected (DIFF_REJECTED)",
    m3_result and m3_result.content and m3_result.content[1]
    and m3_result.content[1].text == "DIFF_REJECTED")
 
 aa.slot_for_name = saved_slot_for_name
 hand.to_agent = saved_to_agent
+hand._deps = saved_deps
 
 -- Empty input from the prompt cancels — verify no rejection fires.
 queue.clear()
