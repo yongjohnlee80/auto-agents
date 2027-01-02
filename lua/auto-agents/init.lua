@@ -5,7 +5,7 @@ require("auto-agents.types")
 
 local M = {}
 
-M.version = "0.4.5"
+M.version = "0.4.8"
 
 -- Slot stratification (post-v0.1.24 flat-slot refactor). Slot 0 is
 -- admin; slots 1..MAX_SLOT are main agents in the right panel. There
@@ -2476,6 +2476,18 @@ function M.mem_report()
   return lines
 end
 
+---starting is why none of these slots may be moved, swapped or removed now: the agent of one of them is
+---starting, and its terminal is put into the slot it started in when that ends. nil when they may.
+---@param ... integer
+---@return string|nil
+local function starting(...)
+  for _, slot in ipairs({ ... }) do
+    if (M.state.slot_spawning or {})[slot] then
+      return ("slot %d's agent is starting: try again once it runs"):format(slot)
+    end
+  end
+end
+
 ---Move a slot's bootstrap entry + running terminal to a different slot.
 ---Both `from` and `to` must be in 1..MAX_SLOT (admin slot 0 is excluded).
 ---@param from integer
@@ -2488,6 +2500,8 @@ function M.move_slot(from, to, swap)
   local function valid(s) return s >= 1 and s <= M.MAX_SLOT end
   if not valid(from) then return false, "invalid 'from' slot " .. from end
   if not valid(to) then return false, "invalid 'to' slot " .. to end
+  local busy = starting(from, to)
+  if busy then return false, busy end
 
   local cfg = M.state.config
   if not cfg then return false, "auto-agents.setup() not called" end
@@ -2578,11 +2592,13 @@ end
 ---
 ---@param slot integer
 ---@return boolean ok
----@return string|nil note  -- e.g. "already empty" when nothing to remove
+---@return string|nil note  -- e.g. "already empty" when nothing to remove; why, when refused
 function M.remove_slot(slot)
   if type(slot) ~= "number" or slot < 1 or slot > M.MAX_SLOT then
     return false, "slot must be 1.." .. tostring(M.MAX_SLOT)
   end
+  local busy = starting(slot)
+  if busy then return false, busy end
   -- Kill any running terminal first (idempotent — kill_slot returns
   -- false if there's nothing running, which is fine).
   pcall(M.kill_slot, slot)

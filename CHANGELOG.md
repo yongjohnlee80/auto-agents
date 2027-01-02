@@ -4,6 +4,19 @@ All notable changes to `auto-agents.nvim` are documented here.
 
 ## [Unreleased]
 
+## [v0.4.8] — 2027-01-02 — a slot whose agent is starting stays where it is
+
+- **A slot whose agent is starting is not moved, swapped or removed.** Its terminal is put into the slot
+  it started in, and a running agent moved there meanwhile lost its own. The command says to try again
+  once the agent runs. `agent kill` and `agent restart` are as they were: of a slot that is starting
+  they find nothing to end, so wait until the agent runs, or until its start says why it failed.
+- **The wizard looks at the slot, the name and the title again when it saves.** A roster that changed
+  while it was open could be saved with one name twice, or a row that somebody had put into the slot
+  was written over. Nothing is saved then, and it says why.
+- `M.version` and this file name the version again: v0.4.6 and v0.4.7 said v0.4.5.
+
+## [v0.4.7] — 2027-01-02 — two agents can't have one name
+
 - **Two agents can't have one name.** An agent's name is its codename, and its crew session, its mail
   and its folder go by it. `agent add`, `agent edit` and `agent rename` refuse a name or a title that
   another slot has, whatever its case. In a roster file edited by hand, the agent in the higher slot
@@ -16,6 +29,15 @@ All notable changes to `auto-agents.nvim` are documented here.
   OpenCode agents of that folder (one that runs, by where it was started; a directory in a command
   counts) and what to use instead: `--session <id>`, in place of `--continue`,
   which wins when a command has both (read on OpenCode 2.5.1).
+
+## [v0.4.6] — 2027-01-01 — an OpenCode agent is started without OpenCode's tabs
+
+- **An OpenCode agent is started without OpenCode's tabs.** OpenCode 2 keeps the list of its tabs by
+  folder, not by agent, so one of two agents in a folder could go on with the other's conversation. The
+  start alone sets `tabs.mode` to off; your own OpenCode keeps its tabs, and its theme and the rest
+  stay.
+- **A `generic` slot whose command starts `opencode` is treated as one:** it gets a server of its own
+  (`--standalone`) and no tabs.
 
 ## [v0.4.5] — 2026-12-29 — the OpenCode safeguard: a command is read in three forms, a shell never starts, no help is kept between starts
 

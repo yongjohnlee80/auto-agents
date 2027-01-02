@@ -100,6 +100,17 @@ function M.agent(mode, slot)
   local slot_max = require("auto-agents").MAX_SLOT or 5
   local range_str = "1.." .. tostring(slot_max)
 
+  -- may_take is whether the agent can go to slot n, and why not.
+  local function may_take(n)
+    if not n or n < 1 or n > slot_max then
+      return false, "slot must be " .. range_str
+    end
+    if mode == "add" and find_entry(n) then
+      return false, "slot " .. n .. " is already taken (use 'agent edit " .. n .. "' instead)"
+    end
+    return true
+  end
+
   local steps = {
     {
       field = "slot",
@@ -111,15 +122,7 @@ function M.agent(mode, slot)
         if not n then error("slot must be a number") end
         return n
       end,
-      validate = function(n)
-        if not n or n < 1 or n > slot_max then
-          return false, "slot must be " .. range_str
-        end
-        if mode == "add" and find_entry(n) then
-          return false, "slot " .. n .. " is already taken (use 'agent edit " .. n .. "' instead)"
-        end
-        return true
-      end,
+      validate = may_take,
     },
     {
       field = "kind",
@@ -287,6 +290,20 @@ function M.agent(mode, slot)
     banner = title,
     steps = steps,
     on_complete = function(values, emit)
+      -- The roster may have changed since these were given: they are looked at once more, and that the
+      -- slot edited still has the agent the wizard opened with.
+      local free, why = may_take(values.slot)
+      if mode == "edit" and find_entry(slot) ~= existing then
+        free, why = false, "slot " .. slot .. " has changed since"
+      end
+      for _, field in ipairs({ "name", "title" }) do
+        if free then free, why = its_own(field)(values[field], values) end
+      end
+      if not free then
+        emit({ "", "! " .. why, "  nothing saved: agent " .. mode .. " again", "" })
+        return
+      end
+
       -- When an agent type changes, clear its custom cmd override unless the
       -- user explicitly re-entered one (which values.cmd captures).
       local cmd = values.cmd
