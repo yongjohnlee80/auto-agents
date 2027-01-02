@@ -255,20 +255,49 @@ do
   ok("[8] once that agent has ended, it is free", aa.rename_slot(3, "ana") == true)
 end
 
--- [9] the wizard's save
+-- [9] the wizard's save, with what another hand did to the roster after the title was given
 do
-  roster({ { slot = 2, name = "zen" } })
-  local said, spec = {}, specs.agent("add", nil)
-  wizard.start(spec, function(l) vim.list_extend(said, l) end)
-  for _, a in ipairs({ "4", "generic", "ana", "" }) do wizard.feed(a) end
-  table.insert(aa.state.config.agents.bootstrap, { slot = 3, name = "Ana", kind = "generic", cmd = { "cat" } }) -- by another hand
-  for _ = 1, 30 do
-    if not wizard.is_active() then break end
-    wizard.feed("")
+  local function saved(mode, slot, answers, hand)
+    local said, spec = {}, specs.agent(mode, slot)
+    wizard.start(spec, function(l) vim.list_extend(said, l) end)
+    for _, a in ipairs(answers) do wizard.feed(a) end
+    hand(aa.state.config.agents.bootstrap)
+    for _ = 1, 30 do
+      if not wizard.is_active() then break end
+      wizard.feed("")
+    end
+    return not wizard.is_active() and table.concat(said, "\n") or "the wizard is still open"
   end
-  local text = table.concat(said, "\n")
-  ok("[9] a name that another slot got meanwhile is not saved", not wizard.is_active() and at(4) == nil
-    and text:find("! slot 3 is called ana already", 1, true) ~= nil and text:find("nothing saved", 1, true) ~= nil, text)
+  local function added(row)
+    return function(rows)
+      row.kind, row.cmd = "generic", { "cat" }
+      rows[#rows + 1] = row
+    end
+  end
+  local function refused(text, why) return text:find("! " .. why, 1, true) ~= nil and text:find("nothing saved", 1, true) ~= nil end
+
+  roster({ { slot = 2, name = "zen" } })
+  local text = saved("add", nil, { "4", "generic", "ana", "" }, added({ slot = 3, name = "Ana" }))
+  ok("[9] a name that another slot got meanwhile is not saved", refused(text, "slot 3 is called ana already") and at(4) == nil, text)
+
+  roster({ { slot = 2, name = "zen" } })
+  text = saved("add", nil, { "4", "generic", "ana", "" }, added({ slot = 4, name = "ichigo" }))
+  ok("[9] a slot that was taken meanwhile is not written over", refused(text, "slot 4 is already taken") and at(4).name == "ichigo", text)
+
+  local rows = roster({ { slot = 2, name = "zen" } })
+  text = saved("edit", 2, { "2", "generic", "zen", "" }, function() rows[1].slot = 3 end)
+  ok("[9] an agent moved away while it was edited is not made twice", refused(text, "slot 2 has changed since") and at(2) == nil and at(3).name == "zen", text)
+
+  rows = roster({ { slot = 2, name = "zen" } })
+  text = saved("edit", 2, { "2", "generic", "kim", "" }, function()
+    rows[1].slot = 3
+    added({ slot = 2, name = "bob" })(rows)
+  end)
+  ok("[9] nor is one written over that came into its slot", refused(text, "slot 2 has changed since") and at(2).name == "bob" and at(3).name == "zen", text)
+
+  roster({ { slot = 2, name = "zen" }, { slot = 3, name = "Zen" } })
+  text = saved("edit", 2, { "2", "generic", "zen", "" }, function() end)
+  ok("[9] edited in its own slot with nothing changed, it is saved with the name it shares", text:find("Slot 2 updated", 1, true) ~= nil, text)
 end
 
 -- [10] slots while one is starting
