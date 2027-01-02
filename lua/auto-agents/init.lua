@@ -871,6 +871,9 @@ local function start_main_slot_terminal(slot, winid)
       :format(slot, namesake, spec.name, slot), vim.log.levels.ERROR, { title = "auto-agents" })
     return nil
   end
+  -- its name is taken from here on, before the first wait: the roster may change during one, and another
+  -- slot start (roster.namesake)
+  if spec.name then M.state.slot_spawning[slot] = spec.name end
   local resolved = require("auto-agents.terminal").resolve_provider(cfg)
   if resolved == "native" and spec.cmd[1] and vim.fn.executable(spec.cmd[1]) ~= 1 then
     logger.warn(
@@ -1135,7 +1138,7 @@ end
 ---takes), and timers and keys run meanwhile: a second call for the slot during any of those waits
 ---gets nil and starts nothing, so it can neither end the first start's crew session nor forget
 ---its editor token. The mark is held from before the first wait until the start ends, however it
----ends.
+---ends; it is the agent's name once that is known, which no other slot then starts under.
 ---@param slot integer
 ---@param winid integer|nil
 ---@return integer|nil bufnr

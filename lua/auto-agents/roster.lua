@@ -35,8 +35,22 @@ local function entries()
   return (cfg and cfg.agents and cfg.agents.bootstrap) or {}
 end
 
+---running is the name each slot's agent goes by now: one that runs, or is starting. That is the name it
+---was started with; a rename in the roster since is its next start's.
+---@return table<integer, string>
+local function running()
+  local state, out = require("auto-agents").state, {}
+  for s, term in pairs(state.slot_terminals or {}) do
+    if term.agent_name and term.is_alive and term:is_alive() then out[s] = term.agent_name end
+  end
+  for s, name in pairs(state.slot_spawning or {}) do
+    if type(name) == "string" then out[s] = name end
+  end
+  return out
+end
+
 ---refuses is why slot's agent can't be called text, or nil when it can: another slot's agent has it, as
----its name or as its title.
+---its name or as its title, or goes by it still though it was renamed since.
 ---@param slot integer|nil
 ---@param text string|nil
 ---@return string|nil
@@ -46,17 +60,22 @@ function M.refuses(slot, text)
       return ("slot %s is called %s already: two agents can't have one name"):format(tostring(e.slot), vim.trim(text))
     end
   end
+  for s, name in pairs(running()) do
+    if s ~= slot and M.same(name, text) then
+      return ("slot %d's agent goes by %s until it is started again: two agents can't have one name"):format(s, vim.trim(text))
+    end
+  end
   return nil
 end
 
----namesake is the slot of another agent that has slot's name, and comes before it: one that runs under
----that name, else the one in the lower slot. nil when slot's agent may start.
+---namesake is the slot of another agent that has slot's name, and comes before it: one that runs or is
+---starting under that name, else the one in the lower slot. nil when slot's agent may start.
 ---@param slot integer
 ---@param name string|nil
 ---@return integer|nil
 function M.namesake(slot, name)
-  for s, term in pairs(require("auto-agents").state.slot_terminals or {}) do
-    if s ~= slot and M.same(term.agent_name, name) and term.is_alive and term:is_alive() then return s end
+  for s, its in pairs(running()) do
+    if s ~= slot and M.same(its, name) then return s end
   end
   for _, e in ipairs(entries()) do
     if type(e.slot) == "number" and e.slot < slot and M.same(e.name, name) then return e.slot end

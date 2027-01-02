@@ -12,6 +12,8 @@
 --       both; renamed, it starts
 --   [5] the one that runs comes first, whatever its slot, and by the name it was started with
 --   [6] slots with no name start, however many
+--   [7] a start that waits holds its name, whatever the roster says by then, and gives it up when it fails
+--   [8] the name that a renamed agent still goes by is not given to another until that one has ended
 local script_path = debug.getinfo(1).source:sub(2)
 local project_root = vim.fn.fnamemodify(script_path, ":p:h:h")
 local plugins_root = vim.fn.fnamemodify(project_root, ":h:h")
@@ -47,8 +49,14 @@ local function ok(name, cond, detail)
 end
 
 local real_terminal = require("auto-agents.terminal")
+local meanwhile -- what happens, once, while the next start waits
 package.loaded["auto-agents.terminal"] = setmetatable({
-  resolve_provider = function() return "fake" end,
+  resolve_provider = function()
+    local f = meanwhile
+    meanwhile = nil
+    if f then f() end
+    return "fake"
+  end,
   new = function()
     local buf, alive = vim.api.nvim_create_buf(false, true), true
     return setmetatable({
@@ -189,6 +197,60 @@ do
   roster({ { slot = 1 }, { slot = 2 }, { slot = 3, name = "" }, { slot = 4, name = "" } })
   aa.state.focused_slot = 1
   ok("[6] agents with no name start, however many", start(1) and start(2) and start(3) and start(4), vim.inspect(notices[#notices]))
+end
+
+-- [7] a start that waits
+do
+  local rows = roster({ { slot = 2, name = "ana" }, { slot = 3, name = "ichigo" } })
+  aa.state.focused_slot = 2
+  local second, errors
+  meanwhile = function()
+    rows[1].name, rows[2].name = "bob", "ana" -- by hand, and read again
+    second, errors = start(3)
+  end
+  local first = start(2)
+  ok("[7] another doesn't start under the name of one that is starting", first and second == false and #errors == 1
+    and errors[1]:find("slot 3 did not start: slot 2 is called ana too", 1, true) ~= nil, vim.inspect({ first, second, errors }))
+
+  rows = roster({ { slot = 2, name = "ana" }, { slot = 3, name = "ichigo" } })
+  aa.state.focused_slot = 2
+  local function broken()
+    meanwhile = broken -- each time
+    error("no terminal")
+  end
+  meanwhile = broken
+  pcall(start, 2)
+  meanwhile = nil
+  first = aa.state.slot_terminals[2] ~= nil
+  rows[1].name, rows[2].name = "bob", "ana"
+  aa.state.focused_slot = 3
+  second, errors = start(3)
+  ok("[7] and once that start has failed, it does", not first and second, vim.inspect({ first, second, errors }))
+
+  roster({ { slot = 2 } })
+  aa.state.focused_slot = 2
+  local started, inner = 0, nil
+  meanwhile = function()
+    meanwhile = function() started = started + 1 end
+    inner = start(2)
+  end
+  ok("[7] a slot with no name has one start at a time too", start(2) and inner == false and started == 0, vim.inspect({ inner, started }))
+  meanwhile = nil
+end
+
+-- [8] a name that is still in use
+do
+  roster({ { slot = 2, name = "ana" }, { slot = 3, name = "ichigo" } })
+  aa.state.focused_slot = 2
+  start(2)
+  aa.rename_slot(2, "bob")
+  local done, why = aa.rename_slot(3, "Ana")
+  ok("[8] a rename to it is refused, with why", done == false and why == "slot 2's agent goes by Ana until it is started again: two agents can't have one name", tostring(why))
+  local s = run("add", nil, { "4", "generic", "ana" })
+  ok("[8] and the wizard refuses it", s.text:find("! slot 2's agent goes by ana until", 1, true) ~= nil, s.text)
+  ok("[8] the agent's own slot may have it back", aa.rename_slot(2, "ana") and aa.rename_slot(2, "bob"))
+  if aa.state.slot_terminals[2] then aa.state.slot_terminals[2]:kill() end
+  ok("[8] once that agent has ended, it is free", aa.rename_slot(3, "ana") == true)
 end
 
 vim.fn.delete(work, "rf")
